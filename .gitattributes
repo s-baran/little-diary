@@ -1,0 +1,4 @@
+# Kod jedzie do kontenera na Linuksie — trzymamy LF niezależnie od systemu.
+* text=auto eol=lf
+
+*.png binary

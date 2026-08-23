@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="pl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0d1117">
+<meta name="robots" content="noindex, nofollow">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Sen">
+<title>Sen</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="icon" href="icon-192.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<div id="login" class="login hidden">
+  <div class="login-box">
+    <div class="login-moon">☾</div>
+    <h1>Sen</h1>
+    <input type="password" id="password" placeholder="Hasło" autocomplete="current-password" enterkeyhint="go">
+    <button id="loginBtn">Wejdź</button>
+    <p class="login-err" id="loginErr"></p>
+  </div>
+</div>
+
+<main id="app" class="hidden">
+
+  <header class="topbar">
+    <span class="brand">Sen</span>
+    <span id="syncDot" class="dot" title="stan synchronizacji"></span>
+  </header>
+
+  <section id="view-today" class="view">
+    <div class="hero">
+      <p class="hero-label" id="stateLabel">—</p>
+      <button class="hero-tap" id="clockTap" type="button">
+        <span class="hero-timer" id="timer">--:--</span>
+        <span class="hero-since" id="since"></span>
+      </button>
+    </div>
+
+    <button id="toggle" class="toggle">
+      <span id="toggleText">…</span>
+    </button>
+
+    <div class="nudge" id="nudge">
+      <span class="nudge-label" id="nudgeLabel">Kliknięte za późno?</span>
+      <div class="nudge-btns">
+        <button data-adjust="-5">−5 min</button>
+        <button data-adjust="-15">−15 min</button>
+        <button data-adjust="-30">−30 min</button>
+      </div>
+    </div>
+
+    <div class="typeswitch" id="typeSwitch">
+      <button data-type="nap">Drzemka</button>
+      <button data-type="night">Sen nocny</button>
+    </div>
+
+    <div class="stats">
+      <div class="stat"><b id="statSleep">0h 0m</b><span>sen dziś</span></div>
+      <div class="stat"><b id="statNaps">0h 0m</b><span>drzemki</span></div>
+      <div class="stat"><b id="statNight">0h 0m</b><span>noc</span></div>
+      <div class="stat"><b id="statAwake">0h 0m</b><span>aktywność</span></div>
+    </div>
+
+    <h2 class="section-title">Dziś</h2>
+    <ul class="list" id="todayList"></ul>
+    <button class="ghost" id="addManual">+ Dodaj wpis ręcznie</button>
+  </section>
+
+  <section id="view-history" class="view hidden">
+    <h2 class="section-title">Ostatnie 14 dni</h2>
+    <ul class="days" id="daysList"></ul>
+  </section>
+
+  <nav class="tabs">
+    <button data-view="today" class="active">Dziś</button>
+    <button data-view="history">Historia</button>
+  </nav>
+</main>
+
+<div id="clockSheet" class="sheet hidden">
+  <div class="sheet-box">
+    <h3 id="clockTitle">Godzina zaśnięcia</h3>
+    <input type="time" id="clockInput" class="bigtime" step="60">
+    <p class="hint" id="clockWhen"></p>
+    <p class="err" id="clockErr"></p>
+    <div class="sheet-actions">
+      <button class="ghost" id="clockCancel">Anuluj</button>
+      <button class="primary" id="clockSave">Zapisz</button>
+    </div>
+  </div>
+</div>
+
+<div id="editor" class="sheet hidden">
+  <div class="sheet-box">
+    <h3 id="editTitle">Edytuj wpis</h3>
+    <label>Zaśnięcie<input type="datetime-local" id="editStart"></label>
+    <label>Przebudzenie<input type="datetime-local" id="editEnd"></label>
+    <p class="hint" id="editHint">Puste przebudzenie = trwa nadal.</p>
+    <div class="seg" id="editType">
+      <button data-type="nap">Drzemka</button>
+      <button data-type="night">Sen nocny</button>
+    </div>
+    <p class="err" id="editErr"></p>
+    <div class="sheet-actions">
+      <button class="danger" id="editDelete">Usuń</button>
+      <button class="ghost" id="editCancel">Anuluj</button>
+      <button class="primary" id="editSave">Zapisz</button>
+    </div>
+  </div>
+</div>
+
+<script src="app.js"></script>
+</body>
+</html>

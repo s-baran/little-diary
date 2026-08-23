@@ -1,0 +1,32 @@
+# Osobny projekt compose ("sen") — celowo NIE dopisany do /srv/inny-projekt/docker-compose.yml,
+# żeby żadna operacja na tej apce nie mogła ruszyć kontenera sqlserver.
+# Podpina się tylko do istniejącej sieci, żeby nginx-proxy widział go po nazwie.
+
+services:
+  sen:
+    build: .
+    image: sen:latest
+    container_name: sen
+    restart: unless-stopped
+    environment:
+      APP_PASSWORD: ${APP_PASSWORD:?ustaw APP_PASSWORD w .env}
+      APP_SECRET: ${APP_SECRET:?ustaw APP_SECRET w .env}
+      TZ: Europe/Warsaw
+    volumes:
+      - ./data:/data
+    # Bez mapowania portów na hosta — ruch wyłącznie przez nginx-proxy.
+    expose:
+      - "8080"
+    networks:
+      - example
+    mem_limit: 192m
+    logging:
+      driver: json-file
+      options:
+        max-size: "5m"
+        max-file: "3"
+
+networks:
+  example:
+    external: true
+    name: mssql_example-network

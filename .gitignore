@@ -1,0 +1,13 @@
+# Sekrety — hasło i klucz HMAC
+.env
+
+# Baza SQLite (WAL + shm)
+data/
+*.db
+*.db-shm
+*.db-wal
+
+# Systemowe
+Thumbs.db
+desktop.ini
+.DS_Store

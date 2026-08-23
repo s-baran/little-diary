@@ -1,0 +1,336 @@
+'use strict';
+
+const http = require('node:http');
+const fs = require('node:fs');
+const path = require('node:path');
+const crypto = require('node:crypto');
+const { DatabaseSync } = require('node:sqlite');
+
+const PORT = Number(process.env.PORT || 8080);
+const DATA_DIR = process.env.DATA_DIR || '/data';
+const PASSWORD = process.env.APP_PASSWORD || '';
+const SECRET = process.env.APP_SECRET || '';
+const PUBLIC_DIR = path.join(__dirname, 'public');
+
+if (!PASSWORD || !SECRET) {
+  console.error('APP_PASSWORD / APP_SECRET nie sa ustawione - odmawiam startu.');
+  process.exit(1);
+}
+
+fs.mkdirSync(DATA_DIR, { recursive: true });
+const db = new DatabaseSync(path.join(DATA_DIR, 'sen.db'));
+db.exec("PRAGMA journal_mode = WAL");
+db.exec(`
+  CREATE TABLE IF NOT EXISTS events (
+    id      TEXT PRIMARY KEY,
+    start   INTEGER NOT NULL,
+    finish  INTEGER,
+    type    TEXT NOT NULL,
+    note    TEXT,
+    deleted INTEGER NOT NULL DEFAULT 0,
+    rev     INTEGER NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_events_rev ON events(rev);
+`);
+
+const headRev = () =>
+  Number(db.prepare('SELECT COALESCE(MAX(rev), 0) AS m FROM events').get().m);
+
+// ---------- auth ----------
+
+const sign = (value) =>
+  crypto.createHmac('sha256', SECRET).update(value).digest('base64url');
+
+// Token wazny 400 dni. To prywatna apka na dwa telefony - logowanie sie
+// o 3 w nocy byloby gorsze niz dlugo zyjacy token.
+const TOKEN_DAYS = 400;
+
+function makeToken() {
+  const payload = String(Date.now() + TOKEN_DAYS * 86400 * 1000);
+  return payload + '.' + sign(payload);
+}
+
+function tokenValid(token) {
+  if (typeof token !== 'string') return false;
+  const dot = token.lastIndexOf('.');
+  if (dot < 1) return false;
+  const mac = Buffer.from(token.slice(dot + 1));
+  const expected = Buffer.from(sign(token.slice(0, dot)));
+  if (mac.length !== expected.length) return false;
+  if (!crypto.timingSafeEqual(mac, expected)) return false;
+  return Number(token.slice(0, dot)) > Date.now();
+}
+
+function parseCookies(header) {
+  const out = {};
+  for (const part of (header || '').split(';')) {
+    const i = part.indexOf('=');
+    if (i > 0) out[part.slice(0, i).trim()] = part.slice(i + 1).trim();
+  }
+  return out;
+}
+
+function passwordMatches(given) {
+  const a = crypto.createHash('sha256').update(String(given == null ? '' : given)).digest();
+  const b = crypto.createHash('sha256').update(PASSWORD).digest();
+  return crypto.timingSafeEqual(a, b);
+}
+
+// ---------- limit prob logowania ----------
+// Haslo jest krotkie i latwe do wpisania po ciemku, wiec to limitowanie
+// jest tym, co realnie chroni endpoint przed zgadywaniem.
+
+const ATTEMPT_WINDOW = 10 * 60 * 1000;
+const ATTEMPT_MAX = 10;
+const attempts = new Map();
+
+function clientIp(req) {
+  // Do kontenera puka wylacznie nasz nginx, wiec temu naglowkowi ufamy.
+  const fwd = req.headers['x-forwarded-for'];
+  if (typeof fwd === 'string' && fwd) return fwd.split(',')[0].trim();
+  return req.socket.remoteAddress || 'unknown';
+}
+
+function throttled(ip) {
+  const now = Date.now();
+  const hits = (attempts.get(ip) || []).filter((t) => now - t < ATTEMPT_WINDOW);
+  attempts.set(ip, hits);
+  return hits.length >= ATTEMPT_MAX;
+}
+
+function noteFailure(ip) {
+  const hits = attempts.get(ip) || [];
+  hits.push(Date.now());
+  attempts.set(ip, hits);
+  console.warn('nieudane logowanie z ' + ip + ' (' + hits.length + '/' + ATTEMPT_MAX + ')');
+}
+
+// Sprzatanie, zeby mapa nie rosla w nieskonczonosc przy skanerach.
+setInterval(() => {
+  const now = Date.now();
+  for (const [ip, hits] of attempts) {
+    const live = hits.filter((t) => now - t < ATTEMPT_WINDOW);
+    if (live.length) attempts.set(ip, live);
+    else attempts.delete(ip);
+  }
+}, ATTEMPT_WINDOW).unref();
+
+// ---------- helpers ----------
+
+function send(res, status, body, headers) {
+  const data = Buffer.from(body);
+  res.writeHead(status, Object.assign({ 'Content-Length': data.length }, headers || {}));
+  res.end(data);
+}
+
+function json(res, status, obj, headers) {
+  send(res, status, JSON.stringify(obj),
+    Object.assign({ 'Content-Type': 'application/json; charset=utf-8' }, headers || {}));
+}
+
+function readBody(req, limit) {
+  const max = limit || 256 * 1024;
+  return new Promise((resolve, reject) => {
+    let size = 0;
+    const chunks = [];
+    req.on('data', (c) => {
+      size += c.length;
+      if (size > max) { reject(new Error('payload too large')); req.destroy(); return; }
+      chunks.push(c);
+    });
+    req.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
+    req.on('error', reject);
+  });
+}
+
+const TYPES = new Set(['night', 'nap']);
+const MAX_SPAN = 36 * 3600 * 1000;
+
+function validateEvent(e) {
+  if (!e || typeof e !== 'object') return 'brak obiektu';
+  if (typeof e.id !== 'string' || e.id.length < 8 || e.id.length > 64) return 'zly id';
+  if (!Number.isFinite(e.start)) return 'zly start';
+  if (e.finish != null && !Number.isFinite(e.finish)) return 'zly koniec';
+  if (e.finish != null && e.finish < e.start) return 'koniec przed startem';
+  if (e.finish != null && e.finish - e.start > MAX_SPAN) return 'zdarzenie dluzsze niz 36h';
+  if (!TYPES.has(e.type)) return 'zly typ';
+  if (e.note != null && (typeof e.note !== 'string' || e.note.length > 500)) return 'zla notatka';
+  return null;
+}
+
+const selectSince = db.prepare(
+  'SELECT id, start, finish, type, note, deleted, rev FROM events WHERE rev > ? ORDER BY rev'
+);
+const upsert = db.prepare(`
+  INSERT INTO events (id, start, finish, type, note, deleted, rev)
+  VALUES (?, ?, ?, ?, ?, ?, ?)
+  ON CONFLICT(id) DO UPDATE SET
+    start = excluded.start, finish = excluded.finish, type = excluded.type,
+    note = excluded.note, deleted = excluded.deleted, rev = excluded.rev
+`);
+
+const toWire = (r) => ({
+  id: r.id,
+  start: r.start,
+  finish: r.finish,
+  type: r.type,
+  note: r.note || '',
+  deleted: !!r.deleted,
+  rev: r.rev,
+});
+
+// ---------- static ----------
+
+const MIME = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.webmanifest': 'application/manifest+json; charset=utf-8',
+  '.png': 'image/png',
+  '.svg': 'image/svg+xml',
+};
+
+// Tylko obrazki dostaja dlugi cache - ich tresc sie nie zmienia.
+// Kod (html/js/css/manifest) idzie z 'no-cache', czyli przegladarka MUSI
+// dopytac serwer. Bez tego wdrozona poprawka potrafi nie dojsc na telefon
+// nawet przez dobe, bo lokalny cache odpowiada bez pytania.
+const LONG_CACHE = new Set(['.png', '.svg']);
+
+function serveStatic(req, res, urlPath) {
+  const rel = urlPath === '/' ? 'index.html' : urlPath.replace(/^\/+/, '');
+  const full = path.resolve(PUBLIC_DIR, rel);
+  if (full !== PUBLIC_DIR && !full.startsWith(PUBLIC_DIR + path.sep)) {
+    return send(res, 403, 'forbidden');
+  }
+
+  fs.stat(full, (statErr, st) => {
+    if (statErr || !st.isFile()) return send(res, 404, 'not found');
+
+    const ext = path.extname(full).toLowerCase();
+    const etag = '"' + st.size.toString(16) + '-' + Math.floor(st.mtimeMs).toString(16) + '"';
+    const headers = {
+      'Content-Type': MIME[ext] || 'application/octet-stream',
+      'Cache-Control': LONG_CACHE.has(ext) ? 'public, max-age=604800' : 'no-cache',
+      'ETag': etag,
+    };
+
+    // Rewalidacja jest tania: niezmieniony plik to 304 bez tresci.
+    if (req.headers['if-none-match'] === etag) {
+      res.writeHead(304, headers);
+      return res.end();
+    }
+
+    fs.readFile(full, (err, data) => {
+      if (err) return send(res, 404, 'not found');
+      headers['Content-Length'] = data.length;
+      res.writeHead(200, headers);
+      if (req.method === 'HEAD') return res.end();
+      res.end(data);
+    });
+  });
+}
+
+// ---------- server ----------
+
+const COOKIE_BASE = 'Path=/; HttpOnly; Secure; SameSite=Lax';
+
+const server = http.createServer(async (req, res) => {
+  let urlPath;
+  try {
+    urlPath = decodeURIComponent(new URL(req.url, 'http://x').pathname);
+  } catch {
+    return send(res, 400, 'bad request');
+  }
+
+  if (urlPath === '/api/health') return json(res, 200, { ok: true });
+
+  if (urlPath === '/api/login' && req.method === 'POST') {
+    const ip = clientIp(req);
+    if (throttled(ip)) {
+      return json(res, 429, { error: 'Za duzo prob. Sprobuj za 10 minut.' }, { 'Retry-After': '600' });
+    }
+    let body;
+    try { body = JSON.parse(await readBody(req)); }
+    catch { return json(res, 400, { error: 'bad json' }); }
+    if (!passwordMatches(body.password)) {
+      noteFailure(ip);
+      return json(res, 401, { error: 'Zle haslo' });
+    }
+    attempts.delete(ip);
+    return json(res, 200, { ok: true }, {
+      'Set-Cookie': `sen_auth=${makeToken()}; ${COOKIE_BASE}; Max-Age=${TOKEN_DAYS * 86400}`,
+    });
+  }
+
+  if (urlPath === '/api/logout' && req.method === 'POST') {
+    return json(res, 200, { ok: true }, { 'Set-Cookie': `sen_auth=; ${COOKIE_BASE}; Max-Age=0` });
+  }
+
+  if (urlPath.startsWith('/api/')) {
+    if (!tokenValid(parseCookies(req.headers.cookie).sen_auth)) {
+      return json(res, 401, { error: 'unauthorized' });
+    }
+
+    if (urlPath === '/api/sync' && req.method === 'POST') {
+      let body;
+      try { body = JSON.parse(await readBody(req)); }
+      catch { return json(res, 400, { error: 'bad json' }); }
+
+      const since = Number.isFinite(body.since) ? body.since : 0;
+      const changes = Array.isArray(body.changes) ? body.changes : [];
+      if (changes.length > 500) return json(res, 400, { error: 'za duzo zmian' });
+
+      for (const e of changes) {
+        const bad = validateEvent(e);
+        if (bad) return json(res, 400, { error: 'odrzucone zdarzenie: ' + bad });
+      }
+
+      if (changes.length) {
+        db.exec('BEGIN IMMEDIATE');
+        try {
+          let rev = headRev();
+          for (const e of changes) {
+            rev += 1;
+            upsert.run(
+              e.id,
+              Math.round(e.start),
+              e.finish == null ? null : Math.round(e.finish),
+              e.type,
+              e.note ? String(e.note).slice(0, 500) : null,
+              e.deleted ? 1 : 0,
+              rev
+            );
+          }
+          db.exec('COMMIT');
+        } catch (err) {
+          db.exec('ROLLBACK');
+          console.error('sync failed', err);
+          return json(res, 500, { error: 'zapis nieudany' });
+        }
+      }
+
+      return json(res, 200, {
+        rev: headRev(),
+        now: Date.now(),
+        events: selectSince.all(since).map(toWire),
+      });
+    }
+
+    return json(res, 404, { error: 'not found' });
+  }
+
+  if (req.method !== 'GET' && req.method !== 'HEAD') return send(res, 405, 'method not allowed');
+  return serveStatic(req, res, urlPath);
+});
+
+server.listen(PORT, () => console.log('sen: nasluchuje na ' + PORT + ', dane w ' + DATA_DIR));
+
+for (const sig of ['SIGTERM', 'SIGINT']) {
+  process.on(sig, () => {
+    server.close(() => {
+      try { db.close(); } catch {}
+      process.exit(0);
+    });
+  });
+}

@@ -1,0 +1,377 @@
+/* Apka używana głównie w nocy — celowo tylko ciemny motyw,
+   niskie jasności i zero czystej bieli. */
+
+:root {
+  --bg: #0d1117;
+  --bg-soft: #161b26;
+  --bg-card: #1a2130;
+  --line: #263043;
+  --text: #dfe6f0;
+  --muted: #8b97ab;
+  --sleep: #7aa2f7;
+  --awake: #f0b072;
+  --danger: #e06c75;
+  --ok: #79c0a0;
+  --radius: 16px;
+}
+
+* { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+
+html, body {
+  margin: 0;
+  min-height: 100%;
+  background: var(--bg);
+  color: var(--text);
+  font: 400 16px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+}
+
+body {
+  padding: env(safe-area-inset-top) env(safe-area-inset-right)
+           env(safe-area-inset-bottom) env(safe-area-inset-left);
+  overscroll-behavior-y: contain;
+}
+
+.hidden { display: none !important; }
+
+button {
+  font: inherit;
+  color: inherit;
+  border: none;
+  background: none;
+  cursor: pointer;
+}
+
+/* ---------- logowanie ---------- */
+
+.login {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: var(--bg);
+  z-index: 50;
+}
+
+.login-box { width: 100%; max-width: 320px; text-align: center; }
+.login-moon { font-size: 56px; color: var(--sleep); line-height: 1; }
+.login-box h1 { margin: 8px 0 28px; font-size: 24px; font-weight: 600; letter-spacing: .04em; }
+
+.login-box input {
+  width: 100%;
+  padding: 14px 16px;
+  margin-bottom: 12px;
+  font-size: 17px;
+  color: var(--text);
+  background: var(--bg-card);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+
+.login-box input:focus { outline: 2px solid var(--sleep); outline-offset: -1px; }
+
+.login-box button {
+  width: 100%;
+  padding: 14px;
+  font-size: 17px;
+  font-weight: 600;
+  color: #0d1117;
+  background: var(--sleep);
+  border-radius: 12px;
+}
+
+.login-err { min-height: 20px; margin: 12px 0 0; font-size: 14px; color: var(--danger); }
+
+/* ---------- układ ---------- */
+
+main { max-width: 560px; margin: 0 auto; padding: 0 16px 92px; }
+
+.topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 14px 2px 6px;
+}
+
+.brand { font-size: 14px; font-weight: 600; letter-spacing: .12em; text-transform: uppercase; color: var(--muted); }
+
+.dot { width: 9px; height: 9px; border-radius: 50%; background: var(--muted); transition: background .3s; }
+.dot.ok { background: var(--ok); }
+.dot.busy { background: var(--sleep); }
+.dot.off { background: var(--danger); }
+
+/* ---------- hero ---------- */
+
+.hero { padding: 22px 0 8px; text-align: center; }
+
+.hero-label {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: .14em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.hero-timer {
+  margin: 6px 0 2px;
+  font-size: 58px;
+  font-weight: 200;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -.02em;
+  line-height: 1.05;
+}
+
+/* Cały zegar jest przyciskiem — tapnięcie otwiera korektę samej godziny. */
+.hero-tap {
+  display: block;
+  width: 100%;
+  padding: 2px 0 6px;
+  text-align: center;
+}
+
+.hero-tap:disabled { opacity: 1; cursor: default; }
+.hero-tap:not(:disabled):active .hero-timer { filter: brightness(1.25); }
+
+.hero-timer { display: block; }
+
+.hero-since {
+  display: inline-block;
+  margin: 0;
+  font-size: 15px;
+  color: var(--muted);
+}
+
+.hero-tap:not(:disabled) .hero-since {
+  border-bottom: 1px dashed var(--line);
+  padding-bottom: 1px;
+}
+
+body.sleeping .hero-timer { color: var(--sleep); }
+body.awake .hero-timer { color: var(--awake); }
+
+/* ---------- główny przycisk ---------- */
+
+.toggle {
+  display: block;
+  width: 100%;
+  margin: 18px 0 10px;
+  padding: 22px;
+  font-size: 21px;
+  font-weight: 600;
+  color: #0d1117;
+  background: var(--sleep);
+  border-radius: 20px;
+  transition: transform .08s, filter .15s;
+}
+
+.toggle:active { transform: scale(.985); filter: brightness(.92); }
+body.sleeping .toggle { background: var(--awake); }
+
+/* ---------- korekta czasu ---------- */
+
+.nudge {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 10px 14px;
+  background: var(--bg-soft);
+  border-radius: 14px;
+}
+
+.nudge-label { font-size: 13px; color: var(--muted); }
+.nudge-btns { display: flex; gap: 6px; }
+
+.nudge-btns button {
+  padding: 7px 12px;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+  background: var(--bg-card);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+
+.nudge-btns button:active { background: var(--line); }
+
+/* ---------- przełącznik typu ---------- */
+
+.typeswitch, .seg {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  margin: 12px 0;
+  padding: 5px;
+  background: var(--bg-soft);
+  border-radius: 14px;
+}
+
+.typeswitch button, .seg button {
+  padding: 11px;
+  font-size: 15px;
+  font-weight: 500;
+  color: var(--muted);
+  border-radius: 10px;
+}
+
+.typeswitch button.active, .seg button.active {
+  color: var(--text);
+  background: var(--bg-card);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, .4);
+}
+
+/* ---------- statystyki ---------- */
+
+.stats {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 8px;
+  margin: 16px 0 8px;
+}
+
+.stat {
+  padding: 12px 6px;
+  text-align: center;
+  background: var(--bg-soft);
+  border-radius: 14px;
+}
+
+.stat b { display: block; font-size: 17px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.stat span { font-size: 11px; color: var(--muted); }
+
+/* ---------- listy ---------- */
+
+.section-title {
+  margin: 26px 0 10px;
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: .12em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.list, .days { margin: 0; padding: 0; list-style: none; }
+
+.list li, .days li {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 13px 14px;
+  margin-bottom: 8px;
+  background: var(--bg-card);
+  border-radius: 14px;
+}
+
+.list li { cursor: pointer; }
+.list li:active { background: var(--bg-soft); }
+
+.pill { width: 4px; align-self: stretch; border-radius: 2px; background: var(--sleep); }
+.pill.nap { background: var(--sleep); opacity: .55; }
+
+.entry { flex: 1; min-width: 0; }
+.entry-time { font-size: 16px; font-variant-numeric: tabular-nums; }
+.entry-meta { font-size: 13px; color: var(--muted); }
+.entry-dur { font-size: 16px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.entry-live { color: var(--sleep); }
+
+.empty { padding: 18px; text-align: center; font-size: 14px; color: var(--muted); }
+
+.days li { display: block; }
+.day-head { display: flex; justify-content: space-between; align-items: baseline; }
+.day-name { font-size: 15px; font-weight: 600; }
+.day-total { font-size: 15px; font-variant-numeric: tabular-nums; color: var(--sleep); }
+.day-sub { margin-top: 2px; font-size: 13px; color: var(--muted); }
+
+.bar { position: relative; height: 6px; margin-top: 9px; border-radius: 3px; overflow: hidden; background: var(--bg-soft); }
+.bar i { position: absolute; top: 0; height: 100%; min-width: 1px; background: var(--sleep); }
+
+.ghost {
+  display: block;
+  width: 100%;
+  padding: 13px;
+  font-size: 15px;
+  color: var(--muted);
+  border: 1px dashed var(--line);
+  border-radius: 14px;
+}
+
+/* ---------- zakładki ---------- */
+
+.tabs {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  display: flex;
+  padding: 6px 16px calc(6px + env(safe-area-inset-bottom));
+  background: rgba(13, 17, 23, .92);
+  backdrop-filter: blur(12px);
+  border-top: 1px solid var(--line);
+}
+
+.tabs button { flex: 1; padding: 12px; font-size: 14px; font-weight: 500; color: var(--muted); }
+.tabs button.active { color: var(--sleep); }
+
+/* ---------- panel edycji ---------- */
+
+.sheet {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  background: rgba(0, 0, 0, .6);
+  z-index: 40;
+}
+
+.sheet-box {
+  width: 100%;
+  max-width: 560px;
+  padding: 22px 18px calc(22px + env(safe-area-inset-bottom));
+  background: var(--bg-soft);
+  border-radius: 22px 22px 0 0;
+  border-top: 1px solid var(--line);
+}
+
+.sheet-box h3 { margin: 0 0 16px; font-size: 18px; font-weight: 600; }
+.sheet-box label { display: block; margin-bottom: 12px; font-size: 13px; color: var(--muted); }
+
+.sheet-box input {
+  display: block;
+  width: 100%;
+  margin-top: 6px;
+  padding: 12px 14px;
+  font-size: 17px;
+  color: var(--text);
+  background: var(--bg-card);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+
+/* Duże pole godziny — trafialne kciukiem po ciemku. */
+.bigtime {
+  display: block;
+  width: 100%;
+  padding: 14px;
+  font-size: 40px;
+  font-weight: 300;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  color: var(--text);
+  background: var(--bg-card);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+}
+
+.hint { margin: -4px 0 12px; font-size: 12px; color: var(--muted); }
+#clockWhen { margin: 10px 0 0; font-size: 14px; text-align: center; }
+.err { min-height: 18px; margin: 8px 0 0; font-size: 13px; color: var(--danger); }
+
+.sheet-actions { display: flex; gap: 8px; margin-top: 16px; }
+.sheet-actions button { flex: 1; padding: 14px; font-size: 15px; font-weight: 600; border-radius: 12px; }
+.sheet-actions .primary { color: #0d1117; background: var(--sleep); }
+.sheet-actions .ghost { border: 1px solid var(--line); color: var(--text); }
+.sheet-actions .danger { color: var(--danger); border: 1px solid var(--line); }
