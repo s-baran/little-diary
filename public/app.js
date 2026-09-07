@@ -1,7 +1,10 @@
 'use strict';
 
 /* ------------------------------------------------------------------
-   Model: lista zdarzeń snu {id, start, finish|null, type, deleted}.
+   Dwa rodzaje zapisów, celowo trzymane osobno:
+   - sen  {id, start, finish|null, type, deleted}  — przedział czasu
+   - lek  {id, given, kind, name, deleted}         — punkt w czasie
+
    Serwer jest źródłem prawdy, ale każda zmiana ląduje najpierw lokalnie
    i trafia do kolejki `pending` — dzięki temu kliknięcie działa też
    w pokoju bez zasięgu i dosynchronizuje się później.
@@ -14,8 +17,9 @@ const DAY = 24 * HOUR;
 
 const $ = (id) => document.getElementById(id);
 
-let state = { rev: 0, events: {}, pending: {} };
-let editing = null;      // id edytowanego wpisu albo null (nowy)
+let state = { rev: 0, events: {}, pending: {}, medsRev: 0, meds: {}, medsPending: {} };
+let editing = null;      // id edytowanego wpisu snu albo null (nowy)
+let editingMed = null;   // id edytowanego leku albo null (nowe podanie)
 let syncing = false;
 let lastError = null;
 
@@ -30,6 +34,9 @@ function load() {
         rev: parsed.rev || 0,
         events: parsed.events || {},
         pending: parsed.pending || {},
+        medsRev: parsed.medsRev || 0,
+        meds: parsed.meds || {},
+        medsPending: parsed.medsPending || {},
       };
     }
   } catch {
@@ -155,6 +162,51 @@ function setType(type) {
   if (target && target.type !== type) commit({ ...target, type });
 }
 
+// ---------- leki ----------
+
+const MED_PRESETS = { paracetamol: 'Paracetamol', ibuprom: 'Ibuprom' };
+
+// Nazwa jest jedynym źródłem prawdy, `kind` z niej wynika. Dzięki temu
+// edycja nazwy „Paracetamol” na „Nurofen” sama przestawia lek na inny,
+// bez osobnego przełącznika w formularzu.
+function kindFromName(name) {
+  const n = String(name || '').trim().toLowerCase();
+  for (const k of Object.keys(MED_PRESETS)) {
+    if (MED_PRESETS[k].toLowerCase() === n) return k;
+  }
+  return 'other';
+}
+
+const allMeds = () =>
+  Object.values(state.meds)
+    .filter((m) => !m.deleted)
+    .sort((a, b) => a.given - b.given);
+
+const lastMed = () => {
+  const all = allMeds();
+  return all.length ? all[all.length - 1] : null;
+};
+
+function lastMedOfKind(kind) {
+  const all = allMeds().filter((m) => m.kind === kind);
+  return all.length ? all[all.length - 1] : null;
+}
+
+const medLabel = (m) => m.name || MED_PRESETS[m.kind] || 'Lek';
+
+function commitMed(m) {
+  state.meds[m.id] = m;
+  state.medsPending[m.id] = m;
+  save();
+  render();
+  sync();
+}
+
+function giveMed(kind) {
+  const now = Date.now();
+  commitMed({ id: uid(), given: now, kind, name: MED_PRESETS[kind], deleted: false });
+}
+
 // ---------- synchronizacja ----------
 
 function setDot(cls) {
@@ -166,13 +218,19 @@ async function sync() {
   if (syncing) return;
   syncing = true;
   const sent = Object.values(state.pending);
-  if (sent.length) setDot('busy');
+  const sentMeds = Object.values(state.medsPending);
+  if (sent.length || sentMeds.length) setDot('busy');
 
   try {
     const res = await fetch('api/sync', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ since: state.rev, changes: sent }),
+      body: JSON.stringify({
+        since: state.rev,
+        changes: sent,
+        medsSince: state.medsRev,
+        medsChanges: sentMeds,
+      }),
     });
 
     if (res.status === 401) {
@@ -190,8 +248,16 @@ async function sync() {
         delete state.pending[e.id];
       }
     }
+    for (const m of sentMeds) {
+      if (state.medsPending[m.id] && JSON.stringify(state.medsPending[m.id]) === JSON.stringify(m)) {
+        delete state.medsPending[m.id];
+      }
+    }
     for (const e of data.events) state.events[e.id] = e;
     state.rev = data.rev;
+    // Starszy serwer nie odeśle tych pól — wtedy zostawiamy stan bez zmian.
+    if (Array.isArray(data.meds)) for (const m of data.meds) state.meds[m.id] = m;
+    if (Number.isFinite(data.medsRev)) state.medsRev = data.medsRev;
 
     lastError = null;
     setDot('ok');
@@ -209,6 +275,7 @@ async function sync() {
 
 function render() {
   renderToday();
+  renderMeds();
   renderHistory();
 }
 
@@ -302,6 +369,82 @@ function renderToday() {
   }
 }
 
+function renderMeds() {
+  const now = Date.now();
+  const last = lastMed();
+
+  if (last) {
+    $('medLabel').textContent = 'Od ostatniego leku';
+    $('medTimer').textContent = fmtClockDur(now - last.given);
+    $('medSince').textContent = medLabel(last) + ' · ' + describeDay(last.given, now) + ' o ' + fmtTime(last.given);
+  } else {
+    $('medLabel').textContent = 'Leki';
+    $('medTimer').textContent = '--:--';
+    $('medSince').textContent = 'Nic jeszcze nie podano';
+  }
+
+  // Pod każdym przyciskiem: kiedy ostatnio podano właśnie ten lek.
+  for (const el of document.querySelectorAll('[data-last]')) {
+    const kind = el.dataset.last;
+    const m = lastMedOfKind(kind);
+    el.textContent = m ? fmtDur(now - m.given) + ' temu' : 'nie podawano';
+  }
+
+  const list = $('medList');
+  list.textContent = '';
+  const meds = allMeds().slice().reverse();
+
+  if (!meds.length) {
+    const li = document.createElement('li');
+    li.className = 'empty';
+    li.textContent = 'Brak zapisanych podań.';
+    list.append(li);
+    return;
+  }
+
+  const chrono = allMeds();
+  let lastDay = null;
+
+  for (const m of meds) {
+    const day = startOfDay(m.given);
+    if (day !== lastDay) {
+      lastDay = day;
+      const sep = document.createElement('li');
+      sep.className = 'day-sep';
+      sep.textContent = describeDay(m.given, now) + ' · ' + new Date(m.given).toLocaleDateString('pl-PL', { day: 'numeric', month: 'long' });
+      list.append(sep);
+    }
+
+    const idx = chrono.findIndex((x) => x.id === m.id);
+    const prev = idx > 0 ? chrono[idx - 1] : null;
+
+    const li = document.createElement('li');
+    li.dataset.medId = m.id;
+
+    const pill = document.createElement('div');
+    pill.className = 'pill med ' + m.kind;
+
+    const box = document.createElement('div');
+    box.className = 'entry';
+
+    const title = document.createElement('div');
+    title.className = 'entry-time';
+    title.textContent = medLabel(m);
+
+    const meta = document.createElement('div');
+    meta.className = 'entry-meta';
+    meta.textContent = prev ? fmtDur(m.given - prev.given) + ' po poprzednim' : 'pierwsze podanie';
+
+    const when = document.createElement('div');
+    when.className = 'entry-dur';
+    when.textContent = fmtTime(m.given);
+
+    box.append(title, meta);
+    li.append(pill, box, when);
+    list.append(li);
+  }
+}
+
 function renderHistory() {
   const list = $('daysList');
   list.textContent = '';
@@ -389,11 +532,16 @@ function clockTarget() {
   return last ? { ev: last, field: 'finish' } : null;
 }
 
+function describeDay(ts, now) {
+  const diff = startOfDay(now) - startOfDay(ts);
+  if (diff === 0) return 'dziś';
+  if (diff === DAY) return 'wczoraj';
+  return new Date(ts).toLocaleDateString('pl-PL');
+}
+
 function describeClock(ts, now) {
   if (ts == null) return '';
-  const diff = startOfDay(now) - startOfDay(ts);
-  const dayName = diff === 0 ? 'dziś' : diff === DAY ? 'wczoraj' : new Date(ts).toLocaleDateString('pl-PL');
-  return `${dayName} o ${fmtTime(ts)} · ${fmtDur(now - ts)} temu`;
+  return `${describeDay(ts, now)} o ${fmtTime(ts)} · ${fmtDur(now - ts)} temu`;
 }
 
 function openClock() {
@@ -490,6 +638,72 @@ function deleteEditor() {
   closeEditor();
 }
 
+// ---------- panel leku ----------
+
+// Podpowiedzi w polu nazwy: to, co już kiedyś wpisaliśmy ręcznie.
+function refreshMedNames() {
+  const seen = [];
+  for (const m of allMeds()) {
+    const n = medLabel(m);
+    if (m.kind === 'other' && !seen.includes(n)) seen.push(n);
+  }
+  const dl = $('medNames');
+  dl.textContent = '';
+  for (const n of seen.slice(-12)) {
+    const opt = document.createElement('option');
+    opt.value = n;
+    dl.append(opt);
+  }
+}
+
+// Pole datetime-local ma dokładność do minuty. Gdy użytkownik go nie
+// tknie, zapisujemy oryginalny czas co do milisekundy — inaczej lek
+// dodany teraz potrafiłby ustawić się przed dawką sprzed kilku sekund.
+let medPrefill = null;
+
+function openMedSheet(id) {
+  editingMed = id;
+  const m = id ? state.meds[id] : null;
+  const ts = m ? m.given : Date.now();
+
+  $('medSheetTitle').textContent = m ? 'Edytuj podanie' : 'Inny lek';
+  $('medName').value = m ? medLabel(m) : '';
+  $('medGiven').value = toLocalInput(ts);
+  medPrefill = { value: $('medGiven').value, ts };
+  $('medErr').textContent = '';
+  $('medDelete').classList.toggle('hidden', !m);
+
+  refreshMedNames();
+  $('medSheet').classList.remove('hidden');
+  if (!m) setTimeout(() => $('medName').focus(), 50);
+}
+
+const closeMedSheet = () => {
+  $('medSheet').classList.add('hidden');
+  editingMed = null;
+};
+
+function saveMedSheet() {
+  const name = $('medName').value.trim();
+  const raw = $('medGiven').value;
+  const given = medPrefill && raw === medPrefill.value ? medPrefill.ts : fromLocalInput(raw);
+  const err = $('medErr');
+
+  if (!name) { err.textContent = 'Podaj nazwę leku.'; return; }
+  if (!Number.isFinite(given)) { err.textContent = 'Podaj godzinę podania.'; return; }
+  if (given > Date.now() + 5 * MIN) { err.textContent = 'Godzina podania jest w przyszłości.'; return; }
+
+  const base = editingMed ? state.meds[editingMed] : { id: uid(), deleted: false };
+  commitMed({ ...base, given, name, kind: kindFromName(name) });
+  closeMedSheet();
+}
+
+function deleteMedSheet() {
+  if (!editingMed) return closeMedSheet();
+  commitMed({ ...state.meds[editingMed], deleted: true });
+  closeMedSheet();
+}
+
 // ---------- logowanie ----------
 
 function showLogin() {
@@ -572,12 +786,34 @@ $('editType').addEventListener('click', (ev) => {
   for (const x of $('editType').children) x.classList.toggle('active', x === b);
 });
 
+$('medButtons').addEventListener('click', (ev) => {
+  const b = ev.target.closest('[data-kind]');
+  if (!b) return;
+  if (navigator.vibrate) navigator.vibrate(12);
+  // Leki predefiniowane zapisują się jednym tapnięciem; „Inne” musi
+  // najpierw zapytać o nazwę.
+  if (b.dataset.kind === 'other') openMedSheet(null);
+  else giveMed(b.dataset.kind);
+});
+
+$('medList').addEventListener('click', (ev) => {
+  const li = ev.target.closest('li[data-med-id]');
+  if (li) openMedSheet(li.dataset.medId);
+});
+
+$('medCancel').addEventListener('click', closeMedSheet);
+$('medSave').addEventListener('click', saveMedSheet);
+$('medDelete').addEventListener('click', deleteMedSheet);
+$('medSheet').addEventListener('click', (ev) => { if (ev.target.id === 'medSheet') closeMedSheet(); });
+$('medName').addEventListener('keydown', (ev) => { if (ev.key === 'Enter') saveMedSheet(); });
+
+const VIEWS = ['today', 'meds', 'history'];
+
 document.querySelector('.tabs').addEventListener('click', (ev) => {
   const b = ev.target.closest('[data-view]');
   if (!b) return;
   for (const x of document.querySelectorAll('.tabs button')) x.classList.toggle('active', x === b);
-  $('view-today').classList.toggle('hidden', b.dataset.view !== 'today');
-  $('view-history').classList.toggle('hidden', b.dataset.view !== 'history');
+  for (const v of VIEWS) $('view-' + v).classList.toggle('hidden', b.dataset.view !== v);
 });
 
 $('loginBtn').addEventListener('click', doLogin);
@@ -593,7 +829,7 @@ render();
 showApp();
 sync();
 
-setInterval(renderToday, 1000);
+setInterval(() => { renderToday(); renderMeds(); }, 1000);
 setInterval(() => { if (!document.hidden) sync(); }, 15000);
 
 if ('serviceWorker' in navigator) {

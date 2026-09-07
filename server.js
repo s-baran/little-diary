@@ -33,8 +33,25 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS idx_events_rev ON events(rev);
 `);
 
+// Leki to osobna tabela z wlasnym licznikiem rewizji. Nie mieszamy ich
+// ze snem, bo to inny rodzaj zdarzenia: punkt w czasie, nie przedzial.
+db.exec(`
+  CREATE TABLE IF NOT EXISTS meds (
+    id      TEXT PRIMARY KEY,
+    given   INTEGER NOT NULL,
+    kind    TEXT NOT NULL,
+    name    TEXT,
+    deleted INTEGER NOT NULL DEFAULT 0,
+    rev     INTEGER NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_meds_rev ON meds(rev);
+`);
+
 const headRev = () =>
   Number(db.prepare('SELECT COALESCE(MAX(rev), 0) AS m FROM events').get().m);
+
+const medsHeadRev = () =>
+  Number(db.prepare('SELECT COALESCE(MAX(rev), 0) AS m FROM meds').get().m);
 
 // ---------- auth ----------
 
@@ -179,6 +196,44 @@ const toWire = (r) => ({
   rev: r.rev,
 });
 
+// ---------- leki ----------
+
+const MED_KINDS = new Set(['paracetamol', 'ibuprom', 'other']);
+// Podanie leku w przyszlosci to zawsze pomylka przy wpisywaniu; godzina
+// zegarowa moze sie rozjechac o minute, wiec dajemy male okno tolerancji.
+const MED_FUTURE_SLACK = 5 * 60 * 1000;
+
+function validateMed(m) {
+  if (!m || typeof m !== 'object') return 'brak obiektu';
+  if (typeof m.id !== 'string' || m.id.length < 8 || m.id.length > 64) return 'zly id';
+  if (!Number.isFinite(m.given)) return 'zla godzina podania';
+  if (m.given > Date.now() + MED_FUTURE_SLACK) return 'podanie w przyszlosci';
+  if (!MED_KINDS.has(m.kind)) return 'zly rodzaj leku';
+  if (m.kind === 'other' && (typeof m.name !== 'string' || !m.name.trim())) return 'brak nazwy leku';
+  if (m.name != null && (typeof m.name !== 'string' || m.name.length > 80)) return 'zla nazwa leku';
+  return null;
+}
+
+const selectMedsSince = db.prepare(
+  'SELECT id, given, kind, name, deleted, rev FROM meds WHERE rev > ? ORDER BY rev'
+);
+const upsertMed = db.prepare(`
+  INSERT INTO meds (id, given, kind, name, deleted, rev)
+  VALUES (?, ?, ?, ?, ?, ?)
+  ON CONFLICT(id) DO UPDATE SET
+    given = excluded.given, kind = excluded.kind, name = excluded.name,
+    deleted = excluded.deleted, rev = excluded.rev
+`);
+
+const toMedWire = (r) => ({
+  id: r.id,
+  given: r.given,
+  kind: r.kind,
+  name: r.name || '',
+  deleted: !!r.deleted,
+  rev: r.rev,
+});
+
 // ---------- static ----------
 
 const MIME = {
@@ -279,14 +334,25 @@ const server = http.createServer(async (req, res) => {
 
       const since = Number.isFinite(body.since) ? body.since : 0;
       const changes = Array.isArray(body.changes) ? body.changes : [];
-      if (changes.length > 500) return json(res, 400, { error: 'za duzo zmian' });
+      const medsSince = Number.isFinite(body.medsSince) ? body.medsSince : 0;
+      const medsChanges = Array.isArray(body.medsChanges) ? body.medsChanges : [];
+      if (changes.length + medsChanges.length > 500) {
+        return json(res, 400, { error: 'za duzo zmian' });
+      }
 
       for (const e of changes) {
         const bad = validateEvent(e);
         if (bad) return json(res, 400, { error: 'odrzucone zdarzenie: ' + bad });
       }
+      for (const m of medsChanges) {
+        const bad = validateMed(m);
+        if (bad) return json(res, 400, { error: 'odrzucony lek: ' + bad });
+      }
 
-      if (changes.length) {
+      // Sen i leki ida w JEDNEJ transakcji - albo zapisuje sie wszystko,
+      // albo nic. Inaczej blad w polowie zostawilby telefon w stanie,
+      // w ktorym czesc kolejki uznano za wyslana.
+      if (changes.length || medsChanges.length) {
         db.exec('BEGIN IMMEDIATE');
         try {
           let rev = headRev();
@@ -302,6 +368,18 @@ const server = http.createServer(async (req, res) => {
               rev
             );
           }
+          let mrev = medsHeadRev();
+          for (const m of medsChanges) {
+            mrev += 1;
+            upsertMed.run(
+              m.id,
+              Math.round(m.given),
+              m.kind,
+              m.name ? String(m.name).trim().slice(0, 80) : null,
+              m.deleted ? 1 : 0,
+              mrev
+            );
+          }
           db.exec('COMMIT');
         } catch (err) {
           db.exec('ROLLBACK');
@@ -312,8 +390,10 @@ const server = http.createServer(async (req, res) => {
 
       return json(res, 200, {
         rev: headRev(),
+        medsRev: medsHeadRev(),
         now: Date.now(),
         events: selectSince.all(since).map(toWire),
+        meds: selectMedsSince.all(medsSince).map(toMedWire),
       });
     }
 

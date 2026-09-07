@@ -2,7 +2,9 @@
 
 Rejestr snu dziecka jako PWA. Prywatna apka na dwa telefony — mocno uproszczony Napper.
 
-Jeden duży przycisk **Zasnęło / Obudziło się**, licznik na żywo, podział na sen nocny i drzemki, sumy dobowe i historia 14 dni. Instaluje się przez „Dodaj do ekranu początkowego" — bez App Store, bez podpisów Apple, bez konta developerskiego.
+Jeden duży przycisk **Zasnęło / Obudziło się**, licznik na żywo, podział na sen nocny i drzemki, sumy dobowe i historia 14 dni. Osobna zakładka **Leki** rejestruje podania (paracetamol / ibuprom / dowolna nazwa) wraz z czasem od ostatniej dawki. Instaluje się przez „Dodaj do ekranu początkowego" — bez App Store, bez podpisów Apple, bez konta developerskiego.
+
+Apka **tylko zapisuje fakty**. Nie liczy dawek, nie podpowiada, kiedy wolno podać kolejną, i nie ostrzega przed niczym — to świadoma decyzja, bo takie podpowiedzi byłyby poradą medyczną.
 
 ## Dlaczego PWA, a nie apka natywna
 
@@ -22,21 +24,28 @@ przeglądarka (PWA)  ──HTTPS──>  nginx  ──>  kontener sen  ──>  
 
 ### Model danych
 
-Jedna tabela zdarzeń:
+Dwie tabele, bo to dwa różne kształty zdarzenia — sen jest przedziałem, lek punktem w czasie:
 
 ```
 events(id TEXT PK, start INTEGER, finish INTEGER NULL, type TEXT, note TEXT, deleted INTEGER, rev INTEGER)
+meds  (id TEXT PK, given INTEGER, kind TEXT, name TEXT, deleted INTEGER, rev INTEGER)
 ```
 
 `finish IS NULL` oznacza sen trwający teraz. `type` to `night` albo `nap`. Usuwanie jest miękkie (`deleted`), bo inaczej skasowany wpis wracałby przy synchronizacji z drugiego telefonu.
+
+W lekach **nazwa jest źródłem prawdy, a `kind` z niej wynika** (`kindFromName`). Dzięki temu przemianowanie wpisu z „Paracetamol" na „Nurofen" samo przestawia go na `other`, bez osobnego przełącznika w formularzu. `kind` służy tylko do szybkich przycisków i kolorów na liście.
+
+Każda tabela ma **własny licznik `rev`**, więc dopisanie leków nie ruszyło numeracji istniejących zapisów snu.
 
 ### Synchronizacja i tryb offline
 
 Jeden endpoint `POST /api/sync` robi wszystko: przyjmuje zmiany i zwraca wszystko, co przyrosło od podanej rewizji.
 
 ```json
-{ "since": 42, "changes": [ /* zdarzenia */ ] }
+{ "since": 42, "changes": [ /* sen */ ], "medsSince": 7, "medsChanges": [ /* leki */ ] }
 ```
+
+Sen i leki zapisują się w **jednej transakcji** — odrzucenie jednego wpisu cofa całą paczkę. Inaczej telefon uznałby część kolejki za wysłaną, choć nie trafiła do bazy.
 
 Kliknięcie **najpierw** zapisuje się w `localStorage` i trafia do kolejki `pending`, a dopiero potem leci na serwer. W pokoju dziecka bywa słaby zasięg, a moment zaśnięcia to jedyna rzecz, której nie da się odtworzyć później. Po powrocie sieci kolejka sama się opróżnia. Odpytywanie co 15 s i przy każdym powrocie na ekran.
 

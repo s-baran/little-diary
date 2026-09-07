@@ -12,6 +12,8 @@
   --awake: #f0b072;
   --danger: #e06c75;
   --ok: #79c0a0;
+  --med-a: #c99bd8;
+  --med-b: #7fc4b8;
   --radius: 16px;
 }
 
@@ -148,8 +150,11 @@ main { max-width: 560px; margin: 0 auto; padding: 0 16px 92px; }
   padding-bottom: 1px;
 }
 
-body.sleeping .hero-timer { color: var(--sleep); }
-body.awake .hero-timer { color: var(--awake); }
+/* Kolor stanu dotyczy WYŁĄCZNIE zegara snu — zegar leków ma własny,
+   inaczej „nie śpi” zabarwiałoby też licznik od ostatniej dawki. */
+body.sleeping #view-today .hero-timer { color: var(--sleep); }
+body.awake #view-today .hero-timer { color: var(--awake); }
+#medTimer { color: var(--med-a); }
 
 /* ---------- główny przycisk ---------- */
 
@@ -241,6 +246,49 @@ body.sleeping .toggle { background: var(--awake); }
 
 .stat b { display: block; font-size: 17px; font-weight: 600; font-variant-numeric: tabular-nums; }
 .stat span { font-size: 11px; color: var(--muted); }
+
+/* ---------- leki ---------- */
+
+.meds-buttons {
+  display: grid;
+  gap: 8px;
+  margin: 18px 0 4px;
+}
+
+.meds-buttons button {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 18px 18px;
+  text-align: left;
+  background: var(--bg-card);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  transition: transform .08s, background .15s;
+}
+
+.meds-buttons button:active { transform: scale(.985); background: var(--bg-soft); }
+
+.med-name { font-size: 18px; font-weight: 600; }
+.med-last { font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
+
+/* Kolory rozrozniajace lek na pierwszy rzut oka w historii. */
+.pill.med.paracetamol { background: var(--med-a); opacity: 1; }
+.pill.med.ibuprom { background: var(--med-b); opacity: 1; }
+.pill.med.other { background: var(--muted); opacity: 1; }
+
+.day-sep {
+  display: block !important;
+  padding: 14px 4px 6px !important;
+  margin: 0 !important;
+  background: none !important;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: .1em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
 
 /* ---------- listy ---------- */
 

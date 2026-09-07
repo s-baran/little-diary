@@ -72,13 +72,40 @@
     <button class="ghost" id="addManual">+ Dodaj wpis ręcznie</button>
   </section>
 
+  <section id="view-meds" class="view hidden">
+    <div class="hero">
+      <p class="hero-label" id="medLabel">Ostatni lek</p>
+      <p class="hero-timer" id="medTimer">--:--</p>
+      <p class="hero-since" id="medSince">Brak podanych leków</p>
+    </div>
+
+    <div class="meds-buttons" id="medButtons">
+      <button data-kind="paracetamol">
+        <span class="med-name">Paracetamol</span>
+        <span class="med-last" data-last="paracetamol"></span>
+      </button>
+      <button data-kind="ibuprom">
+        <span class="med-name">Ibuprom</span>
+        <span class="med-last" data-last="ibuprom"></span>
+      </button>
+      <button data-kind="other">
+        <span class="med-name">Inne…</span>
+        <span class="med-last" data-last="other"></span>
+      </button>
+    </div>
+
+    <h2 class="section-title">Historia podań</h2>
+    <ul class="list" id="medList"></ul>
+  </section>
+
   <section id="view-history" class="view hidden">
     <h2 class="section-title">Ostatnie 14 dni</h2>
     <ul class="days" id="daysList"></ul>
   </section>
 
   <nav class="tabs">
-    <button data-view="today" class="active">Dziś</button>
+    <button data-view="today" class="active">Sen</button>
+    <button data-view="meds">Leki</button>
     <button data-view="history">Historia</button>
   </nav>
 </main>
@@ -111,6 +138,24 @@
       <button class="danger" id="editDelete">Usuń</button>
       <button class="ghost" id="editCancel">Anuluj</button>
       <button class="primary" id="editSave">Zapisz</button>
+    </div>
+  </div>
+</div>
+
+<div id="medSheet" class="sheet hidden">
+  <div class="sheet-box">
+    <h3 id="medSheetTitle">Inny lek</h3>
+    <label>Nazwa
+      <input type="text" id="medName" list="medNames" placeholder="np. Nurofen" autocomplete="off"
+             enterkeyhint="done" maxlength="80">
+    </label>
+    <datalist id="medNames"></datalist>
+    <label>Godzina podania<input type="datetime-local" id="medGiven"></label>
+    <p class="err" id="medErr"></p>
+    <div class="sheet-actions">
+      <button class="danger hidden" id="medDelete">Usuń</button>
+      <button class="ghost" id="medCancel">Anuluj</button>
+      <button class="primary" id="medSave">Zapisz</button>
     </div>
   </div>
 </div>
