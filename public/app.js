@@ -140,13 +140,42 @@ function commit(ev) {
   sync();
 }
 
+/* ------------------------------------------------------------------
+   Jedno przejście dla KAŻDEGO zapisu, niezależnie od karty: zapamiętaj
+   poprzedni stan rekordu, zapisz nowy, pokaż dymek z „Cofnij”.
+
+   Cofnięcie to zwykły zapis w drugą stronę — przywrócenie kopii sprzed
+   zmiany, a dla świeżo dodanego wpisu oznaczenie go jako usuniętego.
+   Dzięki temu cofanie działa tak samo offline i synchronizuje się
+   na drugi telefon jak każda inna zmiana.
+   ------------------------------------------------------------------ */
+const COLLECTIONS = {
+  sleep: { store: () => state.events, write: (o) => commit(o) },
+  med: { store: () => state.meds, write: (o) => commitMed(o) },
+  symp: { store: () => state.symptoms, write: (o) => commitSymptom(o) },
+};
+
+function act(kind, label, obj) {
+  const col = COLLECTIONS[kind];
+  const prev = col.store()[obj.id];
+  const before = prev ? { ...prev } : null;
+
+  col.write(obj);
+
+  showToast(label, () => {
+    col.write(before || { ...obj, deleted: true });
+    showToast('Cofnięto');
+  });
+}
+
 function toggleSleep() {
   const now = Date.now();
   const cur = currentSleep();
   if (cur) {
-    commit({ ...cur, finish: now });
+    act('sleep', 'Obudziło się o ' + fmtTime(now), { ...cur, finish: now });
   } else {
-    commit({ id: uid(), start: now, finish: null, type: autoType(now), note: '', deleted: false });
+    act('sleep', 'Zasnęło o ' + fmtTime(now),
+      { id: uid(), start: now, finish: null, type: autoType(now), note: '', deleted: false });
   }
 }
 
@@ -158,12 +187,12 @@ function nudge(minutes) {
     const prev = lastFinished();
     const floor = prev ? prev.finish + MIN : cur.start - 12 * HOUR;
     const start = Math.max(floor, cur.start + delta);
-    commit({ ...cur, start, type: cur.type });
+    act('sleep', 'Zaśnięcie: ' + fmtTime(start), { ...cur, start, type: cur.type });
   } else {
     const last = lastFinished();
     if (!last) return;
     const finish = Math.max(last.start + MIN, Math.min(Date.now(), last.finish + delta));
-    commit({ ...last, finish });
+    act('sleep', 'Przebudzenie: ' + fmtTime(finish), { ...last, finish });
   }
 }
 
@@ -214,7 +243,8 @@ function commitMed(m) {
 
 function giveMed(kind) {
   const now = Date.now();
-  commitMed({ id: uid(), given: now, kind, name: MED_PRESETS[kind], deleted: false });
+  act('med', 'Zapisano: ' + MED_PRESETS[kind],
+    { id: uid(), given: now, kind, name: MED_PRESETS[kind], deleted: false });
 }
 
 // ---------- objawy ----------
@@ -266,7 +296,8 @@ function addSymptom(kind) {
   // jedno tapnięcie i koniec.
   if (kind === 'fever') return openTempSheet();
   if (kind === 'other') return openSickSheet(null, 'other');
-  commitSymptom({ id: uid(), at: now, kind, name: '', value: null, note: '', deleted: false });
+  act('symp', 'Zapisano: ' + SYMPTOM_LABEL[kind],
+    { id: uid(), at: now, kind, name: '', value: null, note: '', deleted: false });
 }
 
 // ---------- synchronizacja ----------
@@ -911,13 +942,13 @@ function saveClock() {
       err.textContent = 'To przed poprzednim przebudzeniem (' + fmtTime(prev.finish) + ').';
       return;
     }
-    commit({ ...t.ev, start: ts });
+    act('sleep', 'Zaśnięcie: ' + fmtTime(ts), { ...t.ev, start: ts });
   } else {
     if (ts < t.ev.start) {
       err.textContent = 'To przed zaśnięciem (' + fmtTime(t.ev.start) + ').';
       return;
     }
-    commit({ ...t.ev, finish: ts });
+    act('sleep', 'Przebudzenie: ' + fmtTime(ts), { ...t.ev, finish: ts });
   }
   closeClock();
 }
@@ -965,13 +996,13 @@ function saveEditor() {
   }
 
   const base = editing ? state.events[editing] : { id: uid(), note: '', deleted: false };
-  commit({ ...base, start, finish, type });
+  act('sleep', editing ? 'Zapisano zmiany' : 'Dodano wpis snu', { ...base, start, finish, type });
   closeEditor();
 }
 
 function deleteEditor() {
   if (!editing) return closeEditor();
-  commit({ ...state.events[editing], deleted: true });
+  act('sleep', 'Usunięto wpis snu', { ...state.events[editing], deleted: true });
   closeEditor();
 }
 
@@ -1031,13 +1062,13 @@ function saveMedSheet() {
   if (given > Date.now() + 5 * MIN) { err.textContent = 'Godzina podania jest w przyszłości.'; return; }
 
   const base = editingMed ? state.meds[editingMed] : { id: uid(), deleted: false };
-  commitMed({ ...base, given, name, kind: kindFromName(name) });
+  act('med', (editingMed ? 'Zapisano: ' : 'Dodano: ') + name, { ...base, given, name, kind: kindFromName(name) });
   closeMedSheet();
 }
 
 function deleteMedSheet() {
   if (!editingMed) return closeMedSheet();
-  commitMed({ ...state.meds[editingMed], deleted: true });
+  act('med', 'Usunięto podanie', { ...state.meds[editingMed], deleted: true });
   closeMedSheet();
 }
 
@@ -1076,7 +1107,7 @@ function saveTempSheet() {
   if (!Number.isFinite(at)) { err.textContent = 'Podaj godzinę pomiaru.'; return; }
   if (at > Date.now() + 5 * MIN) { err.textContent = 'Pomiar w przyszłości.'; return; }
 
-  commitSymptom({ id: uid(), at, kind: 'fever', name: '', value, note: '', deleted: false });
+  act('symp', 'Zapisano: ' + fmtTemp(value), { id: uid(), at, kind: 'fever', name: '', value, note: '', deleted: false });
   closeTempSheet();
 }
 
@@ -1147,33 +1178,74 @@ function saveSickSheet() {
   }
 
   const base = editingSymp ? state.symptoms[editingSymp] : { id: uid(), deleted: false };
-  commitSymptom({ ...base, at, kind, name: kind === 'other' ? name : '', value, note: $('sickNote').value.trim() });
+  const zapis = { ...base, at, kind, name: kind === 'other' ? name : '', value, note: $('sickNote').value.trim() };
+  act('symp', (editingSymp ? 'Zapisano: ' : 'Dodano: ') + symptomLabel(zapis), zapis);
   closeSickSheet();
 }
 
 function deleteSickSheet() {
   if (!editingSymp) return closeSickSheet();
-  commitSymptom({ ...state.symptoms[editingSymp], deleted: true });
+  act('symp', 'Usunięto wpis', { ...state.symptoms[editingSymp], deleted: true });
   closeSickSheet();
 }
 
-// ---------- znikający dymek z dokładną datą ----------
+// ---------- znikający dymek ----------
+
+const TOAST_UNDO_MS = 7000;   // tyle trwa okno na „Cofnij”
+const TOAST_INFO_MS = 3000;   // zwykłe powiadomienie bez akcji
 
 let toastTimer = null;
 
-function showToast(text) {
+function hideToast() {
   const el = $('toast');
-  el.textContent = text;
+  clearTimeout(toastTimer);
+  el.classList.remove('show');
+  setTimeout(() => el.classList.add('hidden'), 250);
+}
+
+function showToast(text, undoFn) {
+  const el = $('toast');
+  const ms = undoFn ? TOAST_UNDO_MS : TOAST_INFO_MS;
+
+  el.textContent = '';
+
+  const msg = document.createElement('span');
+  msg.className = 'toast-msg';
+  msg.textContent = text;
+  el.append(msg);
+
+  if (undoFn) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'toast-undo';
+    btn.textContent = 'Cofnij';
+    btn.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      hideToast();
+      undoFn();
+    });
+    el.append(btn);
+  }
+
+  // Pasek odlicza czas, jaki został na cofnięcie. Element jest tworzony
+  // od nowa przy każdym dymku, więc animacja startuje od zera sama.
+  const bar = document.createElement('i');
+  bar.className = 'toast-bar';
+  bar.style.animationDuration = ms + 'ms';
+  el.append(bar);
+
+  // Tylko dymek z przyciskiem ma łapać dotyk — informacyjny nie może
+  // przechwytywać kliknięć w to, co jest pod nim.
+  el.classList.toggle('actionable', !!undoFn);
   el.classList.remove('hidden');
-  // restart animacji, gdy dymek jest już widoczny
+
+  // restart animacji wjazdu, gdy dymek jest już widoczny
   el.classList.remove('show');
   void el.offsetWidth;
   el.classList.add('show');
+
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => {
-    el.classList.remove('show');
-    setTimeout(() => el.classList.add('hidden'), 250);
-  }, 2600);
+  toastTimer = setTimeout(hideToast, ms);
 }
 
 // ---------- logowanie ----------

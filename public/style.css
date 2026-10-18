@@ -426,8 +426,13 @@ body.sleeping .toggle { background: var(--awake); }
   left: 50%;
   bottom: calc(76px + env(safe-area-inset-bottom));
   z-index: 60;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  width: max-content;
   max-width: calc(100% - 32px);
-  padding: 11px 16px;
+  padding: 12px 8px 12px 16px;
+  overflow: hidden;
   font-size: 14px;
   color: var(--text);
   background: var(--bg-card);
@@ -441,6 +446,45 @@ body.sleeping .toggle { background: var(--awake); }
 }
 
 .toast.show { opacity: 1; transform: translate(-50%, 0); }
+
+/* Dotyk łapie tylko dymek z przyciskiem — informacyjny nie może
+   przechwytywać kliknięć w to, co jest pod nim. */
+.toast.actionable { pointer-events: auto; }
+
+.toast-msg { min-width: 0; }
+
+.toast-undo {
+  flex: 0 0 auto;
+  padding: 6px 14px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--sleep);
+  border-radius: 8px;
+}
+
+.toast-undo:active { background: var(--bg-soft); }
+
+/* Pasek odlicza czas, jaki został na cofnięcie. */
+.toast-bar {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  height: 2px;
+  width: 100%;
+  background: var(--sleep);
+  transform-origin: left center;
+}
+
+.toast.show .toast-bar { animation: toast-countdown linear forwards; }
+
+@keyframes toast-countdown {
+  from { transform: scaleX(1); }
+  to { transform: scaleX(0); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .toast-bar { animation: none !important; }
+}
 
 /* ---------- pole temperatury ---------- */
 
