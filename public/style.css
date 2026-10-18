@@ -419,6 +419,97 @@ body.sleeping .toggle { background: var(--awake); }
 .tempchart .templine { fill: none; stroke: var(--danger); stroke-width: 2; stroke-linejoin: round; }
 .tempchart .temppoint { fill: var(--danger); }
 
+/* ---------- podsumowanie dla lekarza ---------- */
+
+.link-btn {
+  flex: 0 0 auto;
+  padding: 4px 10px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--sleep);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+
+.link-btn:active { background: var(--bg-soft); }
+
+/* Ten arkusz zajmuje cały ekran — w gabinecie pokazuje się telefon,
+   więc liczy się każdy wiersz, a nie estetyka wysuwanej szuflady. */
+.sheet.full { align-items: stretch; }
+
+.doc-box {
+  display: flex;
+  flex-direction: column;
+  max-height: 100%;
+  border-radius: 0;
+  padding-top: calc(14px + env(safe-area-inset-top));
+}
+
+.doc-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.doc-top h3 { margin: 0; }
+
+/* padding-right robi miejsce na pasek przewijania — bez niego „max 39,4°”
+   przy prawej krawędzi chowa się pod suwakiem. */
+.doc-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  margin: 16px 0 4px;
+  padding-right: 10px;
+  -webkit-overflow-scrolling: touch;
+}
+
+.doc-head { padding-bottom: 14px; border-bottom: 1px solid var(--line); }
+.doc-day-count { font-size: 26px; font-weight: 600; }
+.doc-sub { margin-top: 2px; font-size: 14px; color: var(--muted); }
+
+.doc-facts { margin: 14px 0 6px; padding: 0; list-style: none; }
+
+.doc-facts li {
+  display: flex;
+  gap: 10px;
+  padding: 7px 0;
+  font-size: 14px;
+  line-height: 1.35;
+}
+
+.doc-facts b { flex: 0 0 80px; color: var(--muted); font-weight: 600; }
+
+.doc-day { margin-top: 18px; }
+
+.doc-day-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  padding-bottom: 6px;
+  margin-bottom: 4px;
+  border-bottom: 1px solid var(--line);
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: .06em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.doc-max { color: var(--danger); letter-spacing: 0; }
+
+.doc-row {
+  display: flex;
+  gap: 12px;
+  padding: 5px 0;
+  font-size: 15px;
+  line-height: 1.3;
+}
+
+.doc-row.lek { color: var(--muted); }
+
+.doc-time {
+  flex: 0 0 46px;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+
 /* ---------- dymek z dokładną datą ---------- */
 
 .toast {

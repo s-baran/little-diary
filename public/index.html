@@ -120,7 +120,10 @@
       <div id="tempChart"></div>
     </div>
 
-    <h2 class="section-title">Oś czasu</h2>
+    <div class="chart-head">
+      <h2 class="section-title">Oś czasu</h2>
+      <button class="link-btn" id="doctorBtn" type="button">Dla lekarza</button>
+    </div>
     <ul class="list" id="sickList"></ul>
   </section>
 
@@ -165,6 +168,19 @@
       <button class="danger" id="editDelete">Usuń</button>
       <button class="ghost" id="editCancel">Anuluj</button>
       <button class="primary" id="editSave">Zapisz</button>
+    </div>
+  </div>
+</div>
+
+<div id="doctorSheet" class="sheet full hidden">
+  <div class="sheet-box doc-box">
+    <div class="doc-top">
+      <h3>Przebieg choroby</h3>
+      <button class="link-btn" id="doctorClose" type="button">Zamknij</button>
+    </div>
+    <div id="doctorBody" class="doc-body"></div>
+    <div class="sheet-actions">
+      <button class="ghost" id="doctorCopy">Kopiuj jako tekst</button>
     </div>
   </div>
 </div>
