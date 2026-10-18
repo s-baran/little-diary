@@ -352,6 +352,14 @@ function render() {
   renderHistory();
 }
 
+/* Pusty zegar nie dostaje atrapy w stylu „--:--” ani samotnej kreski —
+   w tym foncie wygląda to jak usterka renderowania. Po prostu znika,
+   a sens niesie etykieta i podpis pod spodem. */
+function hideTimer(el) {
+  el.textContent = '';
+  el.classList.add('empty');
+}
+
 function renderToday() {
   const now = Date.now();
   const cur = currentSleep();
@@ -361,7 +369,7 @@ function renderToday() {
   document.body.classList.toggle('awake', !cur);
 
   const timerEl = $('timer');
-  timerEl.classList.remove('small');
+  timerEl.classList.remove('small', 'empty');
 
   if (cur) {
     $('stateLabel').textContent = cur.type === 'night' ? 'Śpi — sen nocny' : 'Śpi — drzemka';
@@ -386,13 +394,13 @@ function renderToday() {
   } else if (last) {
     // Dawno nic nie zapisano — zegar przestaje cokolwiek mierzyć.
     $('stateLabel').textContent = 'Sen';
-    timerEl.textContent = '—';
+    hideTimer(timerEl);
     $('since').textContent = 'Ostatni wpis: ' + fmtDateTime(last.finish);
     $('toggleText').textContent = 'Zasnęło';
     $('nudgeLabel').textContent = 'Obudziło się wcześniej?';
   } else {
     $('stateLabel').textContent = 'Brak wpisów';
-    $('timer').textContent = '--:--';
+    hideTimer(timerEl);
     $('since').textContent = 'Kliknij, gdy dziecko zaśnie';
     $('toggleText').textContent = 'Zasnęło';
     $('nudgeLabel').textContent = '';
@@ -411,14 +419,31 @@ function renderToday() {
   const d0 = startOfDay(now);
   const d1 = d0 + DAY;
   const sleep = sleepIn(d0, d1);
-  $('statSleep').textContent = fmtDur(sleep);
-  $('statNaps').textContent = fmtDur(sleepIn(d0, d1, 'nap'));
-  $('statNight').textContent = fmtDur(sleepIn(d0, d1, 'night'));
-  $('statAwake').textContent = fmtDur(Math.min(now, d1) - d0 - sleep);
 
-  const todays = allEvents()
-    .filter((e) => (e.finish == null ? now : e.finish) > d0 && e.start < d1)
-    .reverse();
+  const todayEvents = allEvents()
+    .filter((e) => (e.finish == null ? now : e.finish) > d0 && e.start < d1);
+
+  /* Aktywność to NIE „doba minus sen”. Przy takim wzorze apka bez wpisów
+     twierdziła, że dziecko czuwa od północy (20h 49m na świeżej instalacji).
+     Liczymy tylko okno, o którym cokolwiek wiemy: od pierwszego dzisiejszego
+     wpisu (albo od północy, gdy sen przeszedł przez nią) do teraz. */
+  const coverFrom = todayEvents.length
+    ? Math.max(d0, Math.min(...todayEvents.map((e) => e.start)))
+    : null;
+
+  if (coverFrom == null) {
+    // Zero wpisów = zero wiedzy. „0m” sugerowałoby, że dziecko nie spało.
+    for (const id of ['statSleep', 'statNaps', 'statNight', 'statAwake']) {
+      $(id).textContent = '—';
+    }
+  } else {
+    $('statSleep').textContent = fmtDur(sleep);
+    $('statNaps').textContent = fmtDur(sleepIn(d0, d1, 'nap'));
+    $('statNight').textContent = fmtDur(sleepIn(d0, d1, 'night'));
+    $('statAwake').textContent = fmtDur(Math.min(now, d1) - coverFrom - sleep);
+  }
+
+  const todays = todayEvents.slice().reverse();
 
   const list = $('todayList');
   list.textContent = '';
@@ -543,7 +568,7 @@ function renderSick() {
   const last = lastSymptom();
 
   const bigEl = $('sickTemp');
-  bigEl.classList.remove('small');
+  bigEl.classList.remove('small', 'empty');
 
   if (fever && now - fever.at <= AGO_HOURS_CAP) {
     $('sickLabel').textContent = 'Ostatnia temperatura';
@@ -558,7 +583,7 @@ function renderSick() {
     $('sickSince').textContent = rel + fmtDateTime(last.at);
   } else {
     $('sickLabel').textContent = 'Choroba';
-    bigEl.textContent = '—';
+    hideTimer(bigEl);
     $('sickSince').textContent = 'Brak wpisów';
   }
 
@@ -646,17 +671,20 @@ function renderMeds() {
 
   // Tykający licznik ma sens tylko w obrębie doby. Dalej pokazujemy datę,
   // bo „5432h temu” nikomu nic nie mówi.
+  const medTimerEl = $('medTimer');
+  medTimerEl.classList.remove('small', 'empty');
+
   if (last && now - last.given <= AGO_HOURS_CAP) {
     $('medLabel').textContent = 'Od ostatniego leku';
-    $('medTimer').textContent = fmtClockDur(now - last.given);
+    medTimerEl.textContent = fmtClockDur(now - last.given);
     $('medSince').textContent = labelOfMed(last) + ' · ' + describeDay(last.given, now) + ' o ' + fmtTime(last.given);
   } else if (last) {
     $('medLabel').textContent = 'Leki';
-    $('medTimer').textContent = '—';
+    hideTimer(medTimerEl);
     $('medSince').textContent = 'Ostatnio: ' + labelOfMed(last) + ' · ' + fmtDateTime(last.given);
   } else {
     $('medLabel').textContent = 'Leki';
-    $('medTimer').textContent = '—';
+    hideTimer(medTimerEl);
     $('medSince').textContent = 'Nic jeszcze nie podano';
   }
 

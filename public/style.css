@@ -396,6 +396,8 @@ body.sleeping .toggle { background: var(--awake); }
 .pill.symp.rash { background: var(--med-a); }
 
 .hero-timer.small { font-size: 34px; font-weight: 300; }
+/* Brak danych = brak zegara. Atrapa „--:--” czytała się jak błąd. */
+.hero-timer.empty { display: none; }
 #sickTemp { color: var(--danger); }
 
 /* ---------- wykres temperatury ---------- */
