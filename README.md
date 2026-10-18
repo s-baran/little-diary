@@ -2,9 +2,9 @@
 
 Rejestr snu dziecka jako PWA. Prywatna apka na dwa telefony — mocno uproszczony Napper.
 
-Jeden duży przycisk **Zasnęło / Obudziło się**, licznik na żywo, podział na sen nocny i drzemki, sumy dobowe i historia 14 dni. Osobna zakładka **Leki** rejestruje podania (paracetamol / ibuprom / dowolna nazwa) wraz z czasem od ostatniej dawki. Instaluje się przez „Dodaj do ekranu początkowego" — bez App Store, bez podpisów Apple, bez konta developerskiego.
+Cztery zakładki: **Sen** (przycisk zaśnięcia, licznik, sen nocny/drzemki, sumy dobowe), **Choroba** (objawy jednym tapnięciem, temperatura z wykresem, oś czasu), **Leki** (podania i odstępy) oraz **Historia** (14 dni snu). Karty można ukrywać w ustawieniach pod hamburgerem — per urządzenie. Instaluje się przez „Dodaj do ekranu początkowego" — bez App Store, bez podpisów Apple, bez konta developerskiego.
 
-Apka **tylko zapisuje fakty**. Nie liczy dawek, nie podpowiada, kiedy wolno podać kolejną, i nie ostrzega przed niczym — to świadoma decyzja, bo takie podpowiedzi byłyby poradą medyczną.
+Apka **tylko zapisuje fakty**. Nie liczy dawek, nie podpowiada, kiedy wolno podać kolejną, nie interpretuje objawów i nie ostrzega przed niczym — to świadoma decyzja, bo takie podpowiedzi byłyby poradą medyczną. Linie na wykresie temperatury są wyłącznie podziałką, nie progiem alarmowym.
 
 ## Dlaczego PWA, a nie apka natywna
 
@@ -27,25 +27,36 @@ przeglądarka (PWA)  ──HTTPS──>  nginx  ──>  kontener sen  ──>  
 Dwie tabele, bo to dwa różne kształty zdarzenia — sen jest przedziałem, lek punktem w czasie:
 
 ```
-events(id TEXT PK, start INTEGER, finish INTEGER NULL, type TEXT, note TEXT, deleted INTEGER, rev INTEGER)
-meds  (id TEXT PK, given INTEGER, kind TEXT, name TEXT, deleted INTEGER, rev INTEGER)
+events  (id TEXT PK, start INTEGER, finish INTEGER NULL, type TEXT, note TEXT, deleted INTEGER, rev INTEGER)
+meds    (id TEXT PK, given INTEGER, kind TEXT, name TEXT, deleted INTEGER, rev INTEGER)
+symptoms(id TEXT PK, at INTEGER, kind TEXT, name TEXT, value REAL NULL, note TEXT, deleted INTEGER, rev INTEGER)
 ```
 
 `finish IS NULL` oznacza sen trwający teraz. `type` to `night` albo `nap`. Usuwanie jest miękkie (`deleted`), bo inaczej skasowany wpis wracałby przy synchronizacji z drugiego telefonu.
 
 W lekach **nazwa jest źródłem prawdy, a `kind` z niej wynika** (`kindFromName`). Dzięki temu przemianowanie wpisu z „Paracetamol" na „Nurofen" samo przestawia go na `other`, bez osobnego przełącznika w formularzu. `kind` służy tylko do szybkich przycisków i kolorów na liście.
 
-Każda tabela ma **własny licznik `rev`**, więc dopisanie leków nie ruszyło numeracji istniejących zapisów snu.
+W objawach `value` jest wypełnione **tylko dla gorączki** (stopnie C) — reszta to samo „było o tej godzinie”. Oś czasu w zakładce Choroba łączy objawy z lekami, bo w gabinecie liczy się ciąg „39,2 → paracetamol → 38,1”, a nie dwie osobne listy.
+
+Każda tabela ma **własny licznik `rev`**, więc dopisywanie kolejnych rodzajów zapisów nie rusza numeracji już istniejących.
+
+### Czas względny
+
+„Ile temu” ma trzy progi: do doby godziny i minuty, do 5 dni pełne dni, powyżej data z godziną. Bez tego ekran po tygodniu przerwy pokazywał `747h temu`. Tykający zegar w nagłówkach żyje tylko w obrębie doby — dalej ustępuje miejsca dacie ostatniego wpisu. Stuknięcie w podpis z czasem względnym pokazuje dokładną datę w znikającym dymku; kliknięcie jest przechwytywane, żeby nie uruchomiło akcji przycisku pod spodem.
+
+### Ustawienia
+
+Ukrywanie kart siedzi w `localStorage` pod osobnym kluczem `sen.ui` i **nie jest synchronizowane**. To, że jedno z rodziców nie używa karty „Sen”, nie znaczy, że ma zniknąć drugiemu z telefonu. Ukrycie wszystkich kart jest zablokowane.
 
 ### Synchronizacja i tryb offline
 
 Jeden endpoint `POST /api/sync` robi wszystko: przyjmuje zmiany i zwraca wszystko, co przyrosło od podanej rewizji.
 
 ```json
-{ "since": 42, "changes": [ /* sen */ ], "medsSince": 7, "medsChanges": [ /* leki */ ] }
+{ "since": 42, "changes": [], "medsSince": 7, "medsChanges": [], "sympSince": 3, "sympChanges": [] }
 ```
 
-Sen i leki zapisują się w **jednej transakcji** — odrzucenie jednego wpisu cofa całą paczkę. Inaczej telefon uznałby część kolejki za wysłaną, choć nie trafiła do bazy.
+Wszystkie trzy rodzaje zapisują się w **jednej transakcji** — odrzucenie jednego wpisu cofa całą paczkę. Inaczej telefon uznałby część kolejki za wysłaną, choć nie trafiła do bazy.
 
 Kliknięcie **najpierw** zapisuje się w `localStorage` i trafia do kolejki `pending`, a dopiero potem leci na serwer. W pokoju dziecka bywa słaby zasięg, a moment zaśnięcia to jedyna rzecz, której nie da się odtworzyć później. Po powrocie sieci kolejka sama się opróżnia. Odpytywanie co 15 s i przy każdym powrocie na ekran.
 

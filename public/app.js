@@ -1,9 +1,11 @@
 'use strict';
 
 /* ------------------------------------------------------------------
-   Dwa rodzaje zapisów, celowo trzymane osobno:
-   - sen  {id, start, finish|null, type, deleted}  — przedział czasu
-   - lek  {id, given, kind, name, deleted}         — punkt w czasie
+   Trzy rodzaje zapisów, celowo trzymane osobno:
+   - sen   {id, start, finish|null, type, deleted}        — przedział czasu
+   - lek   {id, given, kind, name, deleted}               — punkt w czasie
+   - objaw {id, at, kind, name, value|null, note, deleted} — punkt w czasie,
+           `value` tylko dla gorączki (°C)
 
    Serwer jest źródłem prawdy, ale każda zmiana ląduje najpierw lokalnie
    i trafia do kolejki `pending` — dzięki temu kliknięcie działa też
@@ -17,9 +19,14 @@ const DAY = 24 * HOUR;
 
 const $ = (id) => document.getElementById(id);
 
-let state = { rev: 0, events: {}, pending: {}, medsRev: 0, meds: {}, medsPending: {} };
+let state = {
+  rev: 0, events: {}, pending: {},
+  medsRev: 0, meds: {}, medsPending: {},
+  sympRev: 0, symptoms: {}, sympPending: {},
+};
 let editing = null;      // id edytowanego wpisu snu albo null (nowy)
 let editingMed = null;   // id edytowanego leku albo null (nowe podanie)
+let editingSymp = null;  // id edytowanego objawu albo null (nowy)
 let syncing = false;
 let lastError = null;
 
@@ -37,6 +44,9 @@ function load() {
         medsRev: parsed.medsRev || 0,
         meds: parsed.meds || {},
         medsPending: parsed.medsPending || {},
+        sympRev: parsed.sympRev || 0,
+        symptoms: parsed.symptoms || {},
+        sympPending: parsed.sympPending || {},
       };
     }
   } catch {
@@ -192,7 +202,7 @@ function lastMedOfKind(kind) {
   return all.length ? all[all.length - 1] : null;
 }
 
-const medLabel = (m) => m.name || MED_PRESETS[m.kind] || 'Lek';
+const labelOfMed = (m) => m.name || MED_PRESETS[m.kind] || 'Lek';
 
 function commitMed(m) {
   state.meds[m.id] = m;
@@ -207,6 +217,58 @@ function giveMed(kind) {
   commitMed({ id: uid(), given: now, kind, name: MED_PRESETS[kind], deleted: false });
 }
 
+// ---------- objawy ----------
+
+// Kolejność decyduje o układzie przycisków — najczęstsze najwyżej.
+const SYMPTOM_PRESETS = [
+  ['fever', 'Gorączka'],
+  ['vomit', 'Wymioty'],
+  ['diarrhea', 'Biegunka'],
+  ['cough', 'Kaszel'],
+  ['runny_nose', 'Katar'],
+  ['rash', 'Wysypka'],
+  ['poor_eating', 'Słabo je'],
+  ['poor_drinking', 'Słabo pije'],
+  ['fussy', 'Marudzi'],
+  ['other', 'Inne…'],
+];
+
+const SYMPTOM_LABEL = Object.fromEntries(SYMPTOM_PRESETS);
+
+const allSymptoms = () =>
+  Object.values(state.symptoms)
+    .filter((s) => !s.deleted)
+    .sort((a, b) => a.at - b.at);
+
+const symptomLabel = (s) => (s.kind === 'other' ? s.name : SYMPTOM_LABEL[s.kind]) || 'Objaw';
+
+const lastSymptom = () => {
+  const all = allSymptoms();
+  return all.length ? all[all.length - 1] : null;
+};
+
+function lastFever() {
+  const f = allSymptoms().filter((s) => s.kind === 'fever' && s.value != null);
+  return f.length ? f[f.length - 1] : null;
+}
+
+function commitSymptom(s) {
+  state.symptoms[s.id] = s;
+  state.sympPending[s.id] = s;
+  save();
+  render();
+  sync();
+}
+
+function addSymptom(kind) {
+  const now = Date.now();
+  // Gorączka i „inne” potrzebują jeszcze jednej informacji, reszta to
+  // jedno tapnięcie i koniec.
+  if (kind === 'fever') return openTempSheet();
+  if (kind === 'other') return openSickSheet(null, 'other');
+  commitSymptom({ id: uid(), at: now, kind, name: '', value: null, note: '', deleted: false });
+}
+
 // ---------- synchronizacja ----------
 
 function setDot(cls) {
@@ -219,7 +281,8 @@ async function sync() {
   syncing = true;
   const sent = Object.values(state.pending);
   const sentMeds = Object.values(state.medsPending);
-  if (sent.length || sentMeds.length) setDot('busy');
+  const sentSymp = Object.values(state.sympPending);
+  if (sent.length || sentMeds.length || sentSymp.length) setDot('busy');
 
   try {
     const res = await fetch('api/sync', {
@@ -230,6 +293,8 @@ async function sync() {
         changes: sent,
         medsSince: state.medsRev,
         medsChanges: sentMeds,
+        sympSince: state.sympRev,
+        sympChanges: sentSymp,
       }),
     });
 
@@ -253,11 +318,18 @@ async function sync() {
         delete state.medsPending[m.id];
       }
     }
+    for (const s of sentSymp) {
+      if (state.sympPending[s.id] && JSON.stringify(state.sympPending[s.id]) === JSON.stringify(s)) {
+        delete state.sympPending[s.id];
+      }
+    }
     for (const e of data.events) state.events[e.id] = e;
     state.rev = data.rev;
     // Starszy serwer nie odeśle tych pól — wtedy zostawiamy stan bez zmian.
     if (Array.isArray(data.meds)) for (const m of data.meds) state.meds[m.id] = m;
     if (Number.isFinite(data.medsRev)) state.medsRev = data.medsRev;
+    if (Array.isArray(data.symptoms)) for (const s of data.symptoms) state.symptoms[s.id] = s;
+    if (Number.isFinite(data.sympRev)) state.sympRev = data.sympRev;
 
     lastError = null;
     setDot('ok');
@@ -275,6 +347,7 @@ async function sync() {
 
 function render() {
   renderToday();
+  renderSick();
   renderMeds();
   renderHistory();
 }
@@ -287,16 +360,34 @@ function renderToday() {
   document.body.classList.toggle('sleeping', !!cur);
   document.body.classList.toggle('awake', !cur);
 
+  const timerEl = $('timer');
+  timerEl.classList.remove('small');
+
   if (cur) {
     $('stateLabel').textContent = cur.type === 'night' ? 'Śpi — sen nocny' : 'Śpi — drzemka';
-    $('timer').textContent = fmtClockDur(now - cur.start);
-    $('since').textContent = 'zasnęło o ' + fmtTime(cur.start);
     $('toggleText').textContent = 'Obudziło się';
     $('nudgeLabel').textContent = 'Zasnęło wcześniej?';
-  } else if (last) {
+    if (now - cur.start <= AGO_HOURS_CAP) {
+      timerEl.textContent = fmtClockDur(now - cur.start);
+      $('since').textContent = 'zasnęło o ' + fmtTime(cur.start);
+    } else {
+      // Sen trwający ponad dobę to prawie na pewno niezamknięty wpis —
+      // pokazujemy dni zamiast tykającego „747h”.
+      timerEl.textContent = fmtDays(now - cur.start);
+      timerEl.classList.add('small');
+      $('since').textContent = 'zasnęło ' + fmtDateTime(cur.start);
+    }
+  } else if (last && now - last.finish <= AGO_HOURS_CAP) {
     $('stateLabel').textContent = 'Nie śpi';
-    $('timer').textContent = fmtClockDur(now - last.finish);
+    timerEl.textContent = fmtClockDur(now - last.finish);
     $('since').textContent = 'obudziło się o ' + fmtTime(last.finish);
+    $('toggleText').textContent = 'Zasnęło';
+    $('nudgeLabel').textContent = 'Obudziło się wcześniej?';
+  } else if (last) {
+    // Dawno nic nie zapisano — zegar przestaje cokolwiek mierzyć.
+    $('stateLabel').textContent = 'Sen';
+    timerEl.textContent = '—';
+    $('since').textContent = 'Ostatni wpis: ' + fmtDateTime(last.finish);
     $('toggleText').textContent = 'Zasnęło';
     $('nudgeLabel').textContent = 'Obudziło się wcześniej?';
   } else {
@@ -369,17 +460,203 @@ function renderToday() {
   }
 }
 
+// Siatka przycisków objawów budowana raz — potem tylko podpisy się zmieniają.
+function buildSymptomGrid() {
+  const grid = $('symptomGrid');
+  if (grid.children.length) return;
+  for (const [kind, label] of SYMPTOM_PRESETS) {
+    const b = document.createElement('button');
+    b.dataset.kind = kind;
+    const n = document.createElement('span');
+    n.className = 'symptom-name';
+    n.textContent = label;
+    const l = document.createElement('span');
+    l.className = 'symptom-last';
+    l.dataset.sympLast = kind;
+    b.append(n, l);
+    grid.append(b);
+  }
+}
+
+// Wykres temperatury: proste SVG, bez bibliotek. Oś X to czas, oś Y stopnie.
+// Linie siatki są wyłącznie podziałką — apka niczego nie ocenia.
+function renderTempChart(readings) {
+  const box = $('tempChartBox');
+  if (readings.length < 2) {
+    box.classList.add('hidden');
+    return;
+  }
+  box.classList.remove('hidden');
+
+  const W = 320, H = 140, padL = 28, padR = 8, padT = 10, padB = 18;
+  const temps = readings.map((r) => r.value);
+  const loT = Math.floor(Math.min(...temps) * 2) / 2 - 0.3;
+  const hiT = Math.ceil(Math.max(...temps) * 2) / 2 + 0.3;
+  const t0 = readings[0].at;
+  const t1 = readings[readings.length - 1].at;
+  const span = Math.max(1, t1 - t0);
+
+  const x = (t) => padL + ((t - t0) / span) * (W - padL - padR);
+  const y = (v) => padT + (1 - (v - loT) / (hiT - loT)) * (H - padT - padB);
+
+  const ns = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(ns, 'svg');
+  svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
+  svg.setAttribute('class', 'tempchart');
+
+  for (let deg = Math.ceil(loT); deg <= hiT; deg++) {
+    const line = document.createElementNS(ns, 'line');
+    line.setAttribute('x1', padL); line.setAttribute('x2', W - padR);
+    line.setAttribute('y1', y(deg)); line.setAttribute('y2', y(deg));
+    line.setAttribute('class', 'grid');
+    svg.append(line);
+
+    const lab = document.createElementNS(ns, 'text');
+    lab.setAttribute('x', 2); lab.setAttribute('y', y(deg) + 3);
+    lab.setAttribute('class', 'axis');
+    lab.textContent = deg;
+    svg.append(lab);
+  }
+
+  const path = document.createElementNS(ns, 'path');
+  path.setAttribute('d', readings.map((r, i) => (i ? 'L' : 'M') + x(r.at) + ' ' + y(r.value)).join(' '));
+  path.setAttribute('class', 'templine');
+  svg.append(path);
+
+  for (const r of readings) {
+    const c = document.createElementNS(ns, 'circle');
+    c.setAttribute('cx', x(r.at)); c.setAttribute('cy', y(r.value)); c.setAttribute('r', 3);
+    c.setAttribute('class', 'temppoint');
+    svg.append(c);
+  }
+
+  $('tempChart').textContent = '';
+  $('tempChart').append(svg);
+  $('tempRange').textContent =
+    readings.length + ' pomiarów · ' + fmtShortDate(t0) + ' – ' + fmtShortDate(t1);
+}
+
+function renderSick() {
+  buildSymptomGrid();
+  const now = Date.now();
+  const fever = lastFever();
+  const last = lastSymptom();
+
+  const bigEl = $('sickTemp');
+  bigEl.classList.remove('small');
+
+  if (fever && now - fever.at <= AGO_HOURS_CAP) {
+    $('sickLabel').textContent = 'Ostatnia temperatura';
+    bigEl.textContent = fmtTemp(fever.value);
+    $('sickSince').textContent = 'o ' + fmtTime(fever.at) + ' · ' + fmtDur(now - fever.at) + ' temu';
+  } else if (last) {
+    $('sickLabel').textContent = 'Ostatni wpis';
+    bigEl.textContent = symptomLabel(last);
+    bigEl.classList.add('small');
+    // Powyżej 5 dni fmtAgo samo zwraca datę — nie dublujemy jej w podpisie.
+    const rel = now - last.at <= AGO_DAYS_CAP ? fmtAgo(last.at, now) + ' · ' : '';
+    $('sickSince').textContent = rel + fmtDateTime(last.at);
+  } else {
+    $('sickLabel').textContent = 'Choroba';
+    bigEl.textContent = '—';
+    $('sickSince').textContent = 'Brak wpisów';
+  }
+
+  for (const el of document.querySelectorAll('[data-symp-last]')) {
+    const kind = el.dataset.sympLast;
+    const hits = allSymptoms().filter((s) => s.kind === kind);
+    const m = hits.length ? hits[hits.length - 1] : null;
+    el.textContent = m ? fmtAgo(m.at, now) : '';
+    if (m) el.dataset.exact = m.at;
+    else delete el.dataset.exact;
+  }
+
+  // Wykres z pomiarów ostatnich 7 dni; starsze wpisy tylko na osi czasu.
+  renderTempChart(allSymptoms().filter((s) => s.kind === 'fever' && s.value != null && now - s.at <= 7 * DAY));
+
+  // Oś czasu łączy objawy z lekami — w gabinecie liczy się właśnie ciąg
+  // „39,2 → paracetamol → 38,1”, a nie dwie osobne listy.
+  const items = [
+    ...allSymptoms().map((s) => ({ at: s.at, sort: s.at, type: 'symp', obj: s })),
+    ...allMeds().map((m) => ({ at: m.given, sort: m.given, type: 'med', obj: m })),
+  ].sort((a, b) => b.sort - a.sort);
+
+  const list = $('sickList');
+  list.textContent = '';
+
+  if (!items.length) {
+    const li = document.createElement('li');
+    li.className = 'empty';
+    li.textContent = 'Nic jeszcze nie zapisano. Stuknij objaw powyżej.';
+    list.append(li);
+    return;
+  }
+
+  let lastDay = null;
+  for (const it of items) {
+    const day = startOfDay(it.at);
+    if (day !== lastDay) {
+      lastDay = day;
+      const sep = document.createElement('li');
+      sep.className = 'day-sep';
+      sep.textContent = describeDay(it.at, now) + ' · ' +
+        new Date(it.at).toLocaleDateString('pl-PL', { weekday: 'short', day: 'numeric', month: 'long' });
+      list.append(sep);
+    }
+
+    const li = document.createElement('li');
+    const box = document.createElement('div');
+    box.className = 'entry';
+    const title = document.createElement('div');
+    title.className = 'entry-time';
+    const meta = document.createElement('div');
+    meta.className = 'entry-meta';
+    const when = document.createElement('div');
+    when.className = 'entry-dur';
+    when.textContent = fmtTime(it.at);
+    const pill = document.createElement('div');
+
+    if (it.type === 'symp') {
+      const s = it.obj;
+      li.dataset.sympId = s.id;
+      pill.className = 'pill symp ' + s.kind;
+      title.textContent = s.kind === 'fever' && s.value != null
+        ? symptomLabel(s) + ' ' + fmtTemp(s.value)
+        : symptomLabel(s);
+      // „objaw” pod każdym wierszem to szum — podpis tylko gdy coś wnosi.
+      meta.textContent = s.note || '';
+      if (!s.note) meta.classList.add('hidden');
+    } else {
+      const m = it.obj;
+      li.dataset.medId = m.id;
+      pill.className = 'pill med ' + m.kind;
+      title.textContent = labelOfMed(m);
+      meta.textContent = 'lek';
+    }
+
+    box.append(title, meta);
+    li.append(pill, box, when);
+    list.append(li);
+  }
+}
+
 function renderMeds() {
   const now = Date.now();
   const last = lastMed();
 
-  if (last) {
+  // Tykający licznik ma sens tylko w obrębie doby. Dalej pokazujemy datę,
+  // bo „5432h temu” nikomu nic nie mówi.
+  if (last && now - last.given <= AGO_HOURS_CAP) {
     $('medLabel').textContent = 'Od ostatniego leku';
     $('medTimer').textContent = fmtClockDur(now - last.given);
-    $('medSince').textContent = medLabel(last) + ' · ' + describeDay(last.given, now) + ' o ' + fmtTime(last.given);
+    $('medSince').textContent = labelOfMed(last) + ' · ' + describeDay(last.given, now) + ' o ' + fmtTime(last.given);
+  } else if (last) {
+    $('medLabel').textContent = 'Leki';
+    $('medTimer').textContent = '—';
+    $('medSince').textContent = 'Ostatnio: ' + labelOfMed(last) + ' · ' + fmtDateTime(last.given);
   } else {
     $('medLabel').textContent = 'Leki';
-    $('medTimer').textContent = '--:--';
+    $('medTimer').textContent = '—';
     $('medSince').textContent = 'Nic jeszcze nie podano';
   }
 
@@ -387,7 +664,9 @@ function renderMeds() {
   for (const el of document.querySelectorAll('[data-last]')) {
     const kind = el.dataset.last;
     const m = lastMedOfKind(kind);
-    el.textContent = m ? fmtDur(now - m.given) + ' temu' : 'nie podawano';
+    el.textContent = m ? fmtAgo(m.given, now) : 'nie podawano';
+    if (m) el.dataset.exact = m.given;
+    else delete el.dataset.exact;
   }
 
   const list = $('medList');
@@ -429,11 +708,11 @@ function renderMeds() {
 
     const title = document.createElement('div');
     title.className = 'entry-time';
-    title.textContent = medLabel(m);
+    title.textContent = labelOfMed(m);
 
     const meta = document.createElement('div');
     meta.className = 'entry-meta';
-    meta.textContent = prev ? fmtDur(m.given - prev.given) + ' po poprzednim' : 'pierwsze podanie';
+    meta.textContent = prev ? fmtGap(m.given - prev.given) + ' po poprzednim' : 'pierwsze podanie';
 
     const when = document.createElement('div');
     when.className = 'entry-dur';
@@ -531,6 +810,36 @@ function clockTarget() {
   const last = lastFinished();
   return last ? { ev: last, field: 'finish' } : null;
 }
+
+/* „Ile temu” w trzech progach — „5432h temu” nic nie znaczy:
+   do doby      → godziny i minuty  („5h 20m temu”)
+   do 5 dni     → pełne dni         („3 dni temu”)
+   powyżej      → data z godziną    („12 paź, 14:05”)                */
+const AGO_HOURS_CAP = 24 * HOUR;
+const AGO_DAYS_CAP = 5 * DAY;
+
+const fmtShortDate = (ts) =>
+  new Date(ts).toLocaleDateString('pl-PL', { day: 'numeric', month: 'short' });
+
+const fmtDateTime = (ts) => fmtShortDate(ts) + ', ' + fmtTime(ts);
+
+const fmtDays = (ms) => {
+  const d = Math.max(1, Math.round(ms / DAY));
+  return d + (d === 1 ? ' dzień' : ' dni');
+};
+
+function fmtAgo(ts, now) {
+  const ms = Math.max(0, now - ts);
+  if (ms <= AGO_HOURS_CAP) return fmtDur(ms) + ' temu';
+  if (ms <= AGO_DAYS_CAP) return fmtDays(ms) + ' temu';
+  return fmtDateTime(ts);
+}
+
+// Odstęp MIĘDZY dwoma wpisami — tu data nie ma sensu, więc tylko dwa progi.
+const fmtGap = (ms) => (ms <= AGO_HOURS_CAP ? fmtDur(ms) : fmtDays(ms));
+
+// Temperatura po polsku: przecinek, jedno miejsce po przecinku.
+const fmtTemp = (v) => Number(v).toFixed(1).replace('.', ',') + '°';
 
 function describeDay(ts, now) {
   const diff = startOfDay(now) - startOfDay(ts);
@@ -644,7 +953,7 @@ function deleteEditor() {
 function refreshMedNames() {
   const seen = [];
   for (const m of allMeds()) {
-    const n = medLabel(m);
+    const n = labelOfMed(m);
     if (m.kind === 'other' && !seen.includes(n)) seen.push(n);
   }
   const dl = $('medNames');
@@ -667,7 +976,7 @@ function openMedSheet(id) {
   const ts = m ? m.given : Date.now();
 
   $('medSheetTitle').textContent = m ? 'Edytuj podanie' : 'Inny lek';
-  $('medName').value = m ? medLabel(m) : '';
+  $('medName').value = m ? labelOfMed(m) : '';
   $('medGiven').value = toLocalInput(ts);
   medPrefill = { value: $('medGiven').value, ts };
   $('medErr').textContent = '';
@@ -702,6 +1011,141 @@ function deleteMedSheet() {
   if (!editingMed) return closeMedSheet();
   commitMed({ ...state.meds[editingMed], deleted: true });
   closeMedSheet();
+}
+
+// ---------- szybki pomiar temperatury ----------
+
+let tempPrefill = null;
+
+function openTempSheet() {
+  const prev = lastFever();
+  const now = Date.now();
+  // Start od ostatniego pomiaru — kolejny zwykle jest blisko poprzedniego.
+  $('tempValue').value = (prev && now - prev.at <= 2 * DAY ? prev.value : 38).toFixed(1);
+  $('tempAt').value = toLocalInput(now);
+  tempPrefill = { value: $('tempAt').value, ts: now };
+  $('tempErr').textContent = '';
+  $('tempSheet').classList.remove('hidden');
+  setTimeout(() => $('tempValue').select(), 50);
+}
+
+const closeTempSheet = () => $('tempSheet').classList.add('hidden');
+
+function stepTemp(delta) {
+  const v = parseFloat(String($('tempValue').value).replace(',', '.'));
+  const base = Number.isFinite(v) ? v : 38;
+  $('tempValue').value = Math.min(45, Math.max(30, base + delta)).toFixed(1);
+}
+
+function saveTempSheet() {
+  const value = parseFloat(String($('tempValue').value).replace(',', '.'));
+  const raw = $('tempAt').value;
+  const at = tempPrefill && raw === tempPrefill.value ? tempPrefill.ts : fromLocalInput(raw);
+  const err = $('tempErr');
+
+  if (!Number.isFinite(value)) { err.textContent = 'Podaj temperaturę.'; return; }
+  if (value < 30 || value > 45) { err.textContent = 'Temperatura poza zakresem termometru.'; return; }
+  if (!Number.isFinite(at)) { err.textContent = 'Podaj godzinę pomiaru.'; return; }
+  if (at > Date.now() + 5 * MIN) { err.textContent = 'Pomiar w przyszłości.'; return; }
+
+  commitSymptom({ id: uid(), at, kind: 'fever', name: '', value, note: '', deleted: false });
+  closeTempSheet();
+}
+
+// ---------- panel objawu ----------
+
+function buildKindSelect() {
+  const sel = $('sickKind');
+  if (sel.children.length) return;
+  for (const [kind, label] of SYMPTOM_PRESETS) {
+    const o = document.createElement('option');
+    o.value = kind;
+    o.textContent = kind === 'other' ? 'Inne' : label;
+    sel.append(o);
+  }
+}
+
+// Pola zależne od rodzaju: nazwa tylko dla „inne”, temperatura dla gorączki.
+function syncSickFields() {
+  const kind = $('sickKind').value;
+  $('sickNameRow').classList.toggle('hidden', kind !== 'other');
+  $('sickValueRow').classList.toggle('hidden', kind !== 'fever');
+}
+
+let sickPrefill = null;
+
+function openSickSheet(id, kindForNew) {
+  buildKindSelect();
+  editingSymp = id;
+  const s = id ? state.symptoms[id] : null;
+  const ts = s ? s.at : Date.now();
+
+  $('sickSheetTitle').textContent = s ? 'Edytuj wpis' : 'Nowy objaw';
+  $('sickKind').value = s ? s.kind : (kindForNew || 'other');
+  $('sickName').value = s && s.kind === 'other' ? s.name : '';
+  $('sickValue').value = s && s.value != null ? s.value : '';
+  $('sickAt').value = toLocalInput(ts);
+  $('sickNote').value = s ? s.note || '' : '';
+  sickPrefill = { value: $('sickAt').value, ts };
+  $('sickErr').textContent = '';
+  $('sickDelete').classList.toggle('hidden', !s);
+
+  syncSickFields();
+  $('sickSheet').classList.remove('hidden');
+  if (!s && $('sickKind').value === 'other') setTimeout(() => $('sickName').focus(), 50);
+}
+
+const closeSickSheet = () => {
+  $('sickSheet').classList.add('hidden');
+  editingSymp = null;
+};
+
+function saveSickSheet() {
+  const kind = $('sickKind').value;
+  const name = $('sickName').value.trim();
+  const raw = $('sickAt').value;
+  const at = sickPrefill && raw === sickPrefill.value ? sickPrefill.ts : fromLocalInput(raw);
+  const err = $('sickErr');
+
+  if (!Number.isFinite(at)) { err.textContent = 'Podaj godzinę.'; return; }
+  if (at > Date.now() + 5 * MIN) { err.textContent = 'Wpis w przyszłości.'; return; }
+  if (kind === 'other' && !name) { err.textContent = 'Podaj nazwę objawu.'; return; }
+
+  let value = null;
+  if (kind === 'fever') {
+    value = parseFloat(String($('sickValue').value).replace(',', '.'));
+    if (!Number.isFinite(value)) { err.textContent = 'Podaj temperaturę.'; return; }
+    if (value < 30 || value > 45) { err.textContent = 'Temperatura poza zakresem termometru.'; return; }
+  }
+
+  const base = editingSymp ? state.symptoms[editingSymp] : { id: uid(), deleted: false };
+  commitSymptom({ ...base, at, kind, name: kind === 'other' ? name : '', value, note: $('sickNote').value.trim() });
+  closeSickSheet();
+}
+
+function deleteSickSheet() {
+  if (!editingSymp) return closeSickSheet();
+  commitSymptom({ ...state.symptoms[editingSymp], deleted: true });
+  closeSickSheet();
+}
+
+// ---------- znikający dymek z dokładną datą ----------
+
+let toastTimer = null;
+
+function showToast(text) {
+  const el = $('toast');
+  el.textContent = text;
+  el.classList.remove('hidden');
+  // restart animacji, gdy dymek jest już widoczny
+  el.classList.remove('show');
+  void el.offsetWidth;
+  el.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => {
+    el.classList.remove('show');
+    setTimeout(() => el.classList.add('hidden'), 250);
+  }, 2600);
 }
 
 // ---------- logowanie ----------
@@ -786,6 +1230,48 @@ $('editType').addEventListener('click', (ev) => {
   for (const x of $('editType').children) x.classList.toggle('active', x === b);
 });
 
+// Łapiemy w fazie przechwytywania, zanim kliknięcie dojdzie do przycisku
+// pod spodem — stuknięcie w „3 dni temu” ma pokazać datę, a nie zapisać dawki.
+document.addEventListener('click', (ev) => {
+  const el = ev.target.closest('[data-exact]');
+  if (!el) return;
+  ev.preventDefault();
+  ev.stopPropagation();
+  const ts = Number(el.dataset.exact);
+  if (Number.isFinite(ts)) {
+    showToast(new Date(ts).toLocaleString('pl-PL', {
+      weekday: 'long', day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit',
+    }));
+  }
+}, true);
+
+$('symptomGrid').addEventListener('click', (ev) => {
+  const b = ev.target.closest('[data-kind]');
+  if (!b) return;
+  if (navigator.vibrate) navigator.vibrate(12);
+  addSymptom(b.dataset.kind);
+});
+
+$('sickList').addEventListener('click', (ev) => {
+  const li = ev.target.closest('li[data-symp-id], li[data-med-id]');
+  if (!li) return;
+  if (li.dataset.sympId) openSickSheet(li.dataset.sympId);
+  else openMedSheet(li.dataset.medId);
+});
+
+$('tempMinus').addEventListener('click', () => stepTemp(-0.1));
+$('tempPlus').addEventListener('click', () => stepTemp(0.1));
+$('tempCancel').addEventListener('click', closeTempSheet);
+$('tempSave').addEventListener('click', saveTempSheet);
+$('tempSheet').addEventListener('click', (ev) => { if (ev.target.id === 'tempSheet') closeTempSheet(); });
+$('tempValue').addEventListener('keydown', (ev) => { if (ev.key === 'Enter') saveTempSheet(); });
+
+$('sickKind').addEventListener('change', syncSickFields);
+$('sickCancel').addEventListener('click', closeSickSheet);
+$('sickSave').addEventListener('click', saveSickSheet);
+$('sickDelete').addEventListener('click', deleteSickSheet);
+$('sickSheet').addEventListener('click', (ev) => { if (ev.target.id === 'sickSheet') closeSickSheet(); });
+
 $('medButtons').addEventListener('click', (ev) => {
   const b = ev.target.closest('[data-kind]');
   if (!b) return;
@@ -807,13 +1293,107 @@ $('medDelete').addEventListener('click', deleteMedSheet);
 $('medSheet').addEventListener('click', (ev) => { if (ev.target.id === 'medSheet') closeMedSheet(); });
 $('medName').addEventListener('keydown', (ev) => { if (ev.key === 'Enter') saveMedSheet(); });
 
-const VIEWS = ['today', 'meds', 'history'];
+const VIEWS = ['today', 'sick', 'meds', 'history'];
+
+// ---------- ustawienia urządzenia ----------
+
+/* Celowo osobny klucz i ZERO synchronizacji: to, że jedno z rodziców
+   nie używa karty „Sen”, nie znaczy, że ma zniknąć drugiemu z telefonu. */
+const UI_KEY = 'sen.ui';
+const TAB_LABELS = { today: 'Sen', sick: 'Choroba', meds: 'Leki', history: 'Historia' };
+
+let ui = { hiddenTabs: [] };
+
+function loadUi() {
+  try {
+    const raw = localStorage.getItem(UI_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      const hidden = Array.isArray(parsed.hiddenTabs) ? parsed.hiddenTabs.filter((v) => VIEWS.includes(v)) : [];
+      // Nigdy nie chowamy wszystkiego — apka bez żadnej karty jest martwa.
+      ui.hiddenTabs = hidden.length >= VIEWS.length ? [] : hidden;
+    }
+  } catch {}
+}
+
+const saveUi = () => { try { localStorage.setItem(UI_KEY, JSON.stringify(ui)); } catch {} };
+
+const visibleTabs = () => VIEWS.filter((v) => !ui.hiddenTabs.includes(v));
+
+function activateTab(view) {
+  for (const b of document.querySelectorAll('.tabs button')) {
+    b.classList.toggle('active', b.dataset.view === view);
+  }
+  for (const v of VIEWS) $('view-' + v).classList.toggle('hidden', v !== view);
+}
+
+function applyTabVisibility() {
+  const shown = visibleTabs();
+  for (const b of document.querySelectorAll('.tabs button')) {
+    b.classList.toggle('hidden', ui.hiddenTabs.includes(b.dataset.view));
+  }
+  // Gdy schowano kartę akurat otwartą, przeskakujemy na pierwszą widoczną.
+  const active = document.querySelector('.tabs button.active:not(.hidden)');
+  if (!active) activateTab(shown[0]);
+}
+
+function openMenu() {
+  const box = $('tabToggles');
+  box.textContent = '';
+  for (const v of VIEWS) {
+    const row = document.createElement('label');
+    row.className = 'switch-row';
+    const span = document.createElement('span');
+    span.textContent = TAB_LABELS[v];
+    const cb = document.createElement('input');
+    cb.type = 'checkbox';
+    cb.dataset.tab = v;
+    cb.checked = !ui.hiddenTabs.includes(v);
+    row.append(span, cb);
+    box.append(row);
+  }
+  $('menuErr').textContent = '';
+  $('menuSheet').classList.remove('hidden');
+}
+
+const closeMenu = () => $('menuSheet').classList.add('hidden');
+
+function toggleTab(view, visible) {
+  const next = visible
+    ? ui.hiddenTabs.filter((v) => v !== view)
+    : [...new Set([...ui.hiddenTabs, view])];
+
+  if (next.length >= VIEWS.length) {
+    $('menuErr').textContent = 'Przynajmniej jedna karta musi zostać.';
+    const cb = $('tabToggles').querySelector(`[data-tab="${view}"]`);
+    if (cb) cb.checked = true;
+    return;
+  }
+  $('menuErr').textContent = '';
+  ui.hiddenTabs = next;
+  saveUi();
+  applyTabVisibility();
+}
+
+async function logout() {
+  try { await fetch('api/logout', { method: 'POST' }); } catch {}
+  localStorage.removeItem(KEY);
+  location.reload();
+}
 
 document.querySelector('.tabs').addEventListener('click', (ev) => {
   const b = ev.target.closest('[data-view]');
-  if (!b) return;
-  for (const x of document.querySelectorAll('.tabs button')) x.classList.toggle('active', x === b);
-  for (const v of VIEWS) $('view-' + v).classList.toggle('hidden', b.dataset.view !== v);
+  if (b) activateTab(b.dataset.view);
+});
+
+$('menuBtn').addEventListener('click', openMenu);
+$('menuClose').addEventListener('click', closeMenu);
+$('menuSheet').addEventListener('click', (ev) => { if (ev.target.id === 'menuSheet') closeMenu(); });
+$('logoutBtn').addEventListener('click', logout);
+
+$('tabToggles').addEventListener('change', (ev) => {
+  const cb = ev.target.closest('[data-tab]');
+  if (cb) toggleTab(cb.dataset.tab, cb.checked);
 });
 
 $('loginBtn').addEventListener('click', doLogin);
@@ -825,11 +1405,13 @@ window.addEventListener('online', sync);
 // ---------- start ----------
 
 load();
+loadUi();
 render();
+applyTabVisibility();
 showApp();
 sync();
 
-setInterval(() => { renderToday(); renderMeds(); }, 1000);
+setInterval(() => { renderToday(); renderMeds(); renderSick(); }, 1000);
 setInterval(() => { if (!document.hidden) sync(); }, 15000);
 
 if ('serviceWorker' in navigator) {

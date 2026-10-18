@@ -30,7 +30,12 @@
 
   <header class="topbar">
     <span class="brand">Sen</span>
-    <span id="syncDot" class="dot" title="stan synchronizacji"></span>
+    <span class="topbar-right">
+      <span id="syncDot" class="dot" title="stan synchronizacji"></span>
+      <button id="menuBtn" class="menu-btn" type="button" aria-label="Menu">
+        <span></span><span></span><span></span>
+      </button>
+    </span>
   </header>
 
   <section id="view-today" class="view">
@@ -82,20 +87,41 @@
     <div class="meds-buttons" id="medButtons">
       <button data-kind="paracetamol">
         <span class="med-name">Paracetamol</span>
-        <span class="med-last" data-last="paracetamol"></span>
+        <span class="med-last" data-last="paracetamol" role="button" tabindex="0"></span>
       </button>
       <button data-kind="ibuprom">
         <span class="med-name">Ibuprom</span>
-        <span class="med-last" data-last="ibuprom"></span>
+        <span class="med-last" data-last="ibuprom" role="button" tabindex="0"></span>
       </button>
       <button data-kind="other">
         <span class="med-name">Inne…</span>
-        <span class="med-last" data-last="other"></span>
+        <span class="med-last" data-last="other" role="button" tabindex="0"></span>
       </button>
     </div>
 
     <h2 class="section-title">Historia podań</h2>
     <ul class="list" id="medList"></ul>
+  </section>
+
+  <section id="view-sick" class="view hidden">
+    <div class="hero">
+      <p class="hero-label" id="sickLabel">Choroba</p>
+      <p class="hero-timer" id="sickTemp">--</p>
+      <p class="hero-since" id="sickSince">Brak wpisów</p>
+    </div>
+
+    <div class="symptom-grid" id="symptomGrid"></div>
+
+    <div id="tempChartBox" class="chart-box hidden">
+      <div class="chart-head">
+        <h2 class="section-title">Temperatura</h2>
+        <span class="chart-range" id="tempRange"></span>
+      </div>
+      <div id="tempChart"></div>
+    </div>
+
+    <h2 class="section-title">Oś czasu</h2>
+    <ul class="list" id="sickList"></ul>
   </section>
 
   <section id="view-history" class="view hidden">
@@ -105,6 +131,7 @@
 
   <nav class="tabs">
     <button data-view="today" class="active">Sen</button>
+    <button data-view="sick">Choroba</button>
     <button data-view="meds">Leki</button>
     <button data-view="history">Historia</button>
   </nav>
@@ -138,6 +165,65 @@
       <button class="danger" id="editDelete">Usuń</button>
       <button class="ghost" id="editCancel">Anuluj</button>
       <button class="primary" id="editSave">Zapisz</button>
+    </div>
+  </div>
+</div>
+
+<div id="menuSheet" class="sheet hidden">
+  <div class="sheet-box">
+    <h3>Ustawienia</h3>
+    <p class="hint">Dotyczą tylko tego urządzenia — na drugim telefonie nic się nie zmieni.</p>
+
+    <h4 class="sheet-sub">Widoczne karty</h4>
+    <div id="tabToggles"></div>
+    <p class="err" id="menuErr"></p>
+
+    <div class="sheet-actions">
+      <button class="danger" id="logoutBtn">Wyloguj</button>
+      <button class="primary" id="menuClose">Gotowe</button>
+    </div>
+  </div>
+</div>
+
+<div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+
+<div id="tempSheet" class="sheet hidden">
+  <div class="sheet-box">
+    <h3>Temperatura</h3>
+    <div class="temp-row">
+      <button class="temp-step" id="tempMinus" type="button">−</button>
+      <input type="number" id="tempValue" class="bigtemp" step="0.1" min="30" max="45"
+             inputmode="decimal" enterkeyhint="done">
+      <button class="temp-step" id="tempPlus" type="button">+</button>
+    </div>
+    <label>Godzina pomiaru<input type="datetime-local" id="tempAt"></label>
+    <p class="err" id="tempErr"></p>
+    <div class="sheet-actions">
+      <button class="ghost" id="tempCancel">Anuluj</button>
+      <button class="primary" id="tempSave">Zapisz</button>
+    </div>
+  </div>
+</div>
+
+<div id="sickSheet" class="sheet hidden">
+  <div class="sheet-box">
+    <h3 id="sickSheetTitle">Objaw</h3>
+    <label>Objaw<select id="sickKind"></select></label>
+    <label id="sickNameRow" class="hidden">Nazwa
+      <input type="text" id="sickName" placeholder="np. ból ucha" maxlength="80" autocomplete="off">
+    </label>
+    <label id="sickValueRow" class="hidden">Temperatura (°C)
+      <input type="number" id="sickValue" step="0.1" min="30" max="45" inputmode="decimal">
+    </label>
+    <label>Godzina<input type="datetime-local" id="sickAt"></label>
+    <label>Notatka (opcjonalnie)
+      <input type="text" id="sickNote" placeholder="np. po jedzeniu" maxlength="200" autocomplete="off">
+    </label>
+    <p class="err" id="sickErr"></p>
+    <div class="sheet-actions">
+      <button class="danger" id="sickDelete">Usuń</button>
+      <button class="ghost" id="sickCancel">Anuluj</button>
+      <button class="primary" id="sickSave">Zapisz</button>
     </div>
   </div>
 </div>

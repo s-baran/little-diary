@@ -47,11 +47,30 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS idx_meds_rev ON meds(rev);
 `);
 
+// Objawy choroby. `value` jest wypelnione tylko dla goraczki (stopnie C) -
+// reszta objawow to samo "bylo o tej godzinie".
+db.exec(`
+  CREATE TABLE IF NOT EXISTS symptoms (
+    id      TEXT PRIMARY KEY,
+    at      INTEGER NOT NULL,
+    kind    TEXT NOT NULL,
+    name    TEXT,
+    value   REAL,
+    note    TEXT,
+    deleted INTEGER NOT NULL DEFAULT 0,
+    rev     INTEGER NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_symptoms_rev ON symptoms(rev);
+`);
+
 const headRev = () =>
   Number(db.prepare('SELECT COALESCE(MAX(rev), 0) AS m FROM events').get().m);
 
 const medsHeadRev = () =>
   Number(db.prepare('SELECT COALESCE(MAX(rev), 0) AS m FROM meds').get().m);
+
+const sympHeadRev = () =>
+  Number(db.prepare('SELECT COALESCE(MAX(rev), 0) AS m FROM symptoms').get().m);
 
 // ---------- auth ----------
 
@@ -234,6 +253,58 @@ const toMedWire = (r) => ({
   rev: r.rev,
 });
 
+// ---------- objawy ----------
+
+const SYMPTOM_KINDS = new Set([
+  'fever', 'vomit', 'diarrhea', 'cough', 'runny_nose',
+  'rash', 'poor_eating', 'poor_drinking', 'fussy', 'other',
+]);
+
+// Zakres termometru, nie ocena medyczna - chodzi tylko o to, zeby
+// literowka w stylu 380 nie rozwalila wykresu.
+const TEMP_MIN = 30;
+const TEMP_MAX = 45;
+
+function validateSymptom(s) {
+  if (!s || typeof s !== 'object') return 'brak obiektu';
+  if (typeof s.id !== 'string' || s.id.length < 8 || s.id.length > 64) return 'zly id';
+  if (!Number.isFinite(s.at)) return 'zla godzina';
+  if (s.at > Date.now() + MED_FUTURE_SLACK) return 'wpis w przyszlosci';
+  if (!SYMPTOM_KINDS.has(s.kind)) return 'zly rodzaj objawu';
+  if (s.kind === 'other' && (typeof s.name !== 'string' || !s.name.trim())) return 'brak nazwy objawu';
+  if (s.name != null && (typeof s.name !== 'string' || s.name.length > 80)) return 'zla nazwa objawu';
+  if (s.kind === 'fever') {
+    if (!Number.isFinite(s.value)) return 'brak temperatury';
+    if (s.value < TEMP_MIN || s.value > TEMP_MAX) return 'temperatura poza zakresem termometru';
+  }
+  if (s.value != null && !Number.isFinite(s.value)) return 'zla wartosc';
+  if (s.note != null && (typeof s.note !== 'string' || s.note.length > 500)) return 'zla notatka';
+  return null;
+}
+
+const selectSympSince = db.prepare(
+  'SELECT id, at, kind, name, value, note, deleted, rev FROM symptoms WHERE rev > ? ORDER BY rev'
+);
+const upsertSymp = db.prepare(`
+  INSERT INTO symptoms (id, at, kind, name, value, note, deleted, rev)
+  VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+  ON CONFLICT(id) DO UPDATE SET
+    at = excluded.at, kind = excluded.kind, name = excluded.name,
+    value = excluded.value, note = excluded.note,
+    deleted = excluded.deleted, rev = excluded.rev
+`);
+
+const toSympWire = (r) => ({
+  id: r.id,
+  at: r.at,
+  kind: r.kind,
+  name: r.name || '',
+  value: r.value == null ? null : r.value,
+  note: r.note || '',
+  deleted: !!r.deleted,
+  rev: r.rev,
+});
+
 // ---------- static ----------
 
 const MIME = {
@@ -336,7 +407,9 @@ const server = http.createServer(async (req, res) => {
       const changes = Array.isArray(body.changes) ? body.changes : [];
       const medsSince = Number.isFinite(body.medsSince) ? body.medsSince : 0;
       const medsChanges = Array.isArray(body.medsChanges) ? body.medsChanges : [];
-      if (changes.length + medsChanges.length > 500) {
+      const sympSince = Number.isFinite(body.sympSince) ? body.sympSince : 0;
+      const sympChanges = Array.isArray(body.sympChanges) ? body.sympChanges : [];
+      if (changes.length + medsChanges.length + sympChanges.length > 500) {
         return json(res, 400, { error: 'za duzo zmian' });
       }
 
@@ -348,11 +421,15 @@ const server = http.createServer(async (req, res) => {
         const bad = validateMed(m);
         if (bad) return json(res, 400, { error: 'odrzucony lek: ' + bad });
       }
+      for (const s of sympChanges) {
+        const bad = validateSymptom(s);
+        if (bad) return json(res, 400, { error: 'odrzucony objaw: ' + bad });
+      }
 
       // Sen i leki ida w JEDNEJ transakcji - albo zapisuje sie wszystko,
       // albo nic. Inaczej blad w polowie zostawilby telefon w stanie,
       // w ktorym czesc kolejki uznano za wyslana.
-      if (changes.length || medsChanges.length) {
+      if (changes.length || medsChanges.length || sympChanges.length) {
         db.exec('BEGIN IMMEDIATE');
         try {
           let rev = headRev();
@@ -380,6 +457,20 @@ const server = http.createServer(async (req, res) => {
               mrev
             );
           }
+          let srev = sympHeadRev();
+          for (const s of sympChanges) {
+            srev += 1;
+            upsertSymp.run(
+              s.id,
+              Math.round(s.at),
+              s.kind,
+              s.name ? String(s.name).trim().slice(0, 80) : null,
+              s.value == null ? null : Number(s.value),
+              s.note ? String(s.note).trim().slice(0, 500) : null,
+              s.deleted ? 1 : 0,
+              srev
+            );
+          }
           db.exec('COMMIT');
         } catch (err) {
           db.exec('ROLLBACK');
@@ -391,9 +482,11 @@ const server = http.createServer(async (req, res) => {
       return json(res, 200, {
         rev: headRev(),
         medsRev: medsHeadRev(),
+        sympRev: sympHeadRev(),
         now: Date.now(),
         events: selectSince.all(since).map(toWire),
         meds: selectMedsSince.all(medsSince).map(toMedWire),
+        symptoms: selectSympSince.all(sympSince).map(toSympWire),
       });
     }
 
