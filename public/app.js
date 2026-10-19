@@ -1692,6 +1692,9 @@ const TAB_LABELS = {
 let ui = { hiddenTabs: [] };
 
 function loadUi() {
+  // Zawsze startujemy od stanu domyślnego. Bez tego ponowne wywołanie
+  // przy pustej pamięci zostawiało poprzednio wczytane ukrycia.
+  ui = { hiddenTabs: [] };
   try {
     const raw = localStorage.getItem(UI_KEY);
     if (raw) {
