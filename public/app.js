@@ -233,6 +233,12 @@ function lastMedOfKind(kind) {
 
 const labelOfMed = (m) => m.name || MED_PRESETS[m.kind] || 'Lek';
 
+/* Tożsamość leku na potrzeby odstępów między dawkami. Dla „inne” sam
+   `kind` nie wystarczy — Nurofen i Zyrtec mają ten sam rodzaj, a to
+   dwa różne preparaty, więc rozróżniamy je po nazwie. */
+const medKey = (m) =>
+  m.kind === 'other' ? 'other:' + String(m.name || '').trim().toLowerCase() : m.kind;
+
 function commitMed(m) {
   state.meds[m.id] = m;
   state.medsPending[m.id] = m;
@@ -775,8 +781,13 @@ function renderMeds() {
       list.append(sep);
     }
 
+    /* Odstęp liczymy względem poprzedniej dawki TEGO SAMEGO leku.
+       Wcześniej brany był poprzedni lek w ogóle, więc pierwsze podanie
+       ibupromu pokazywało odstęp od paracetamolu — przy lekach to
+       mylące w najgorszym możliwym miejscu, bo odstęp ma sens wyłącznie
+       w obrębie jednego preparatu. */
     const idx = chrono.findIndex((x) => x.id === m.id);
-    const prev = idx > 0 ? chrono[idx - 1] : null;
+    const prev = chrono.slice(0, idx).reverse().find((x) => medKey(x) === medKey(m)) || null;
 
     const li = document.createElement('li');
     li.dataset.medId = m.id;
@@ -793,7 +804,9 @@ function renderMeds() {
 
     const meta = document.createElement('div');
     meta.className = 'entry-meta';
-    meta.textContent = prev ? fmtGap(m.given - prev.given) + ' po poprzednim' : 'pierwsze podanie';
+    meta.textContent = prev
+      ? fmtGap(m.given - prev.given) + ' po poprzedniej dawce'
+      : 'pierwsza dawka';
 
     const when = document.createElement('div');
     when.className = 'entry-dur';
@@ -1102,16 +1115,24 @@ function deleteMedSheet() {
 const EPISODE_GAP = 2 * DAY;
 
 function currentEpisode() {
-  const all = allSymptoms();
-  if (!all.length) return null;
+  /* Epizod składamy z objawów ORAZ leków. Wcześniej liczyły się same
+     objawy, więc komu zapisały się tylko dawki paracetamolu, temu
+     podsumowanie pokazywało pustkę — a podanie leku to też część
+     obrazu choroby i pediatra pyta o nie wprost. */
+  const wpisy = [
+    ...allSymptoms().map((s) => s.at),
+    ...allMeds().map((m) => m.given),
+  ].sort((a, b) => a - b);
 
-  let i = all.length - 1;
-  while (i > 0 && all[i].at - all[i - 1].at <= EPISODE_GAP) i--;
+  if (!wpisy.length) return null;
 
-  const from = startOfDay(all[i].at);
+  let i = wpisy.length - 1;
+  while (i > 0 && wpisy[i] - wpisy[i - 1] <= EPISODE_GAP) i--;
+
+  const from = startOfDay(wpisy[i]);
   return {
     from,
-    symptoms: all.slice(i),
+    symptoms: allSymptoms().filter((s) => s.at >= from),
     meds: allMeds().filter((m) => m.given >= from),
   };
 }
@@ -1181,8 +1202,8 @@ function summaryToText(s) {
   } else {
     linie.push('Gorączka: nie mierzono');
   }
-  if (s.objawy.length) linie.push('Objawy: ' + s.objawy.map(([k, n]) => k + ' ×' + n).join(', '));
-  if (s.leki.length) linie.push('Leki: ' + s.leki.map(([k, n]) => k + ' ×' + n).join(', '));
+  linie.push('Objawy: ' + (s.objawy.length ? s.objawy.map(([k, n]) => k + ' ×' + n).join(', ') : 'brak zapisanych'));
+  linie.push('Leki: ' + (s.leki.length ? s.leki.map(([k, n]) => k + ' ×' + n).join(', ') : 'brak zapisanych'));
 
   for (const d of s.dayList) {
     linie.push('');
@@ -1203,7 +1224,7 @@ function renderDoctor() {
   if (!s) {
     const p = document.createElement('p');
     p.className = 'empty';
-    p.textContent = 'Brak zapisanych objawów — nie ma czego podsumować.';
+    p.textContent = 'Brak zapisanych objawów i leków — nie ma czego podsumować.';
     body.append(p);
     $('doctorCopy').disabled = true;
     return;
@@ -1239,8 +1260,8 @@ function renderDoctor() {
   fakt('Gorączka', s.fevers.length
     ? s.fevers.length + ' pomiarów · najwyższa ' + fmtTemp(s.maxTemp) + ' (' + fmtShortDate(s.maxAt) + ')'
     : 'nie mierzono');
-  if (s.objawy.length) fakt('Objawy', s.objawy.map(([k, n]) => k + ' ×' + n).join(', '));
-  if (s.leki.length) fakt('Leki', s.leki.map(([k, n]) => k + ' ×' + n).join(', '));
+  fakt('Objawy', s.objawy.length ? s.objawy.map(([k, n]) => k + ' ×' + n).join(', ') : 'brak zapisanych');
+  fakt('Leki', s.leki.length ? s.leki.map(([k, n]) => k + ' ×' + n).join(', ') : 'brak zapisanych');
   body.append(fakty);
 
   for (const d of s.dayList) {
