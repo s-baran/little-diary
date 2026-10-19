@@ -684,13 +684,31 @@ body.sleeping .toggle { background: var(--awake); }
   right: 0;
   bottom: 0;
   display: flex;
-  padding: 6px 16px calc(6px + env(safe-area-inset-bottom));
+  align-items: stretch;
+  padding: 6px 6px calc(6px + env(safe-area-inset-bottom));
   background: rgba(13, 17, 23, .92);
   backdrop-filter: blur(12px);
   border-top: 1px solid var(--line);
 }
 
-.tabs button { flex: 1; padding: 12px; font-size: 14px; font-weight: 500; color: var(--muted); }
+/* Dwuwyrazowe nazwy („Przebieg Choroby”) nie mieszczą się w jednej linii
+   na wąskim telefonie, więc pozwalamy im się zawinąć — wszystkie karty
+   trzymają wspólną wysokość przez align-items: stretch wyżej. */
+.tabs button {
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 9px 3px;
+  font-size: 12.5px;
+  line-height: 1.22;
+  font-weight: 500;
+  text-align: center;
+  color: var(--muted);
+  overflow-wrap: break-word;
+}
+
 .tabs button.active { color: var(--sleep); }
 
 /* ---------- panel edycji ---------- */

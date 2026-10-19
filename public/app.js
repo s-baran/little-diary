@@ -1670,14 +1670,24 @@ $('medDelete').addEventListener('click', deleteMedSheet);
 $('medSheet').addEventListener('click', (ev) => { if (ev.target.id === 'medSheet') closeMedSheet(); });
 $('medName').addEventListener('keydown', (ev) => { if (ev.key === 'Enter') saveMedSheet(); });
 
-const VIEWS = ['today', 'sick', 'meds', 'history'];
+/* Kolejność zakładek. Klucze (`today`, `history`, `meds`, `sick`) są
+   CELOWO niezmienne — to one siedzą w zapisanych ustawieniach na
+   telefonach. Zmiana nazwy widocznej na pasku albo przestawienie
+   kolejności nie może ruszyć tych kluczy, bo ktoś, kto ukrył kartę,
+   straciłby swoje ustawienie albo ukryłaby mu się inna zakładka. */
+const VIEWS = ['today', 'history', 'meds', 'sick'];
 
 // ---------- ustawienia urządzenia ----------
 
 /* Celowo osobny klucz i ZERO synchronizacji: to, że jedno z rodziców
    nie używa karty „Sen”, nie znaczy, że ma zniknąć drugiemu z telefonu. */
 const UI_KEY = 'sen.ui';
-const TAB_LABELS = { today: 'Sen', sick: 'Choroba', meds: 'Leki', history: 'Historia' };
+const TAB_LABELS = {
+  today: 'Sen',
+  history: 'Historia Snu',
+  meds: 'Leki',
+  sick: 'Przebieg Choroby',
+};
 
 let ui = { hiddenTabs: [] };
 
