@@ -437,7 +437,7 @@ function renderToday() {
     } else {
       // Sen trwający ponad dobę to prawie na pewno niezamknięty wpis —
       // pokazujemy dni zamiast tykającego „747h”.
-      timerEl.textContent = fmtDays(now - cur.start);
+      timerEl.textContent = fmtDaysElapsed(now - cur.start);
       timerEl.classList.add('small');
       $('since').textContent = 'zasnęło ' + fmtDateTime(cur.start);
     }
@@ -615,7 +615,7 @@ function renderTempChart(readings) {
   $('tempChart').textContent = '';
   $('tempChart').append(svg);
   $('tempRange').textContent =
-    readings.length + ' pomiarów · ' + fmtShortDate(t0) + ' – ' + fmtShortDate(t1);
+    liczPomiary(readings.length) + ' · ' + fmtShortDate(t0) + ' – ' + fmtShortDate(t1);
 }
 
 function renderSick() {
@@ -636,7 +636,7 @@ function renderSick() {
     bigEl.textContent = symptomLabel(last);
     bigEl.classList.add('small');
     // Powyżej 5 dni fmtAgo samo zwraca datę — nie dublujemy jej w podpisie.
-    const rel = now - last.at <= AGO_DAYS_CAP ? fmtAgo(last.at, now) + ' · ' : '';
+    const rel = showsRelative(last.at, now) ? fmtAgo(last.at, now) + ' · ' : '';
     $('sickSince').textContent = rel + fmtDateTime(last.at);
   } else {
     $('sickLabel').textContent = 'Choroba';
@@ -907,30 +907,58 @@ function clockTarget() {
 
 /* „Ile temu” w trzech progach — „5432h temu” nic nie znaczy:
    do doby      → godziny i minuty  („5h 20m temu”)
-   do 5 dni     → pełne dni         („3 dni temu”)
-   powyżej      → data z godziną    („12 paź, 14:05”)                */
+   do 5 dni     → pełne dni         („2 dni temu”)
+   powyżej      → data z godziną    („12 paź, 14:05”)
+
+   Dni liczymy KALENDARZOWO, czyli ile razy minęła północ — a nie przez
+   dzielenie upływu czasu przez dobę. To drugie dawało sprzeczność na
+   jednym ekranie: wpis z 17 i wpis z 16 października obie dostawały
+   „3 dni temu”, choć leżały pod różnymi datami. Apka mówi „dziś”
+   i „wczoraj”, więc liczenie dni musi być tą samą miarą.            */
 const AGO_HOURS_CAP = 24 * HOUR;
-const AGO_DAYS_CAP = 5 * DAY;
+const AGO_DAYS_LIMIT = 5;
+
+const calendarDaysAgo = (ts, now) =>
+  Math.round((startOfDay(now) - startOfDay(ts)) / DAY);
+
+// Czy „ile temu” da się jeszcze wyrazić względnie, czy trzeba podać datę.
+const showsRelative = (ts, now) =>
+  now - ts <= AGO_HOURS_CAP || calendarDaysAgo(ts, now) <= AGO_DAYS_LIMIT;
 
 const fmtShortDate = (ts) =>
   new Date(ts).toLocaleDateString('pl-PL', { day: 'numeric', month: 'short' });
 
 const fmtDateTime = (ts) => fmtShortDate(ts) + ', ' + fmtTime(ts);
 
-const fmtDays = (ms) => {
-  const d = Math.max(1, Math.round(ms / DAY));
-  return d + (d === 1 ? ' dzień' : ' dni');
-};
+const odmianaDni = (d) => d + (d === 1 ? ' dzień' : ' dni');
+
+/* Polska odmiana przez liczebnik: 1 pomiar, 2-4 pomiary, 5+ pomiarów,
+   z wyjątkiem nastek (12-14 idą jak 5+). */
+function odmiana(n, poj, kilka, wiele) {
+  const ostatnia = n % 10;
+  const dwieOstatnie = n % 100;
+  if (n === 1) return poj;
+  if (ostatnia >= 2 && ostatnia <= 4 && (dwieOstatnie < 12 || dwieOstatnie > 14)) return kilka;
+  return wiele;
+}
+
+const liczPomiary = (n) => n + ' ' + odmiana(n, 'pomiar', 'pomiary', 'pomiarów');
+
+/* Dla ODSTĘPU między dwoma zdarzeniami zostaje upływ czasu — tu kalendarz
+   byłby błędem. Dawka o 23:00 i następna o 01:00 dzieli dwie godziny,
+   a nie „jeden dzień”; przy lekach to różnica, która ma znaczenie. */
+const fmtDaysElapsed = (ms) => odmianaDni(Math.max(1, Math.round(ms / DAY)));
 
 function fmtAgo(ts, now) {
   const ms = Math.max(0, now - ts);
   if (ms <= AGO_HOURS_CAP) return fmtDur(ms) + ' temu';
-  if (ms <= AGO_DAYS_CAP) return fmtDays(ms) + ' temu';
+  const dni = Math.max(1, calendarDaysAgo(ts, now));
+  if (dni <= AGO_DAYS_LIMIT) return odmianaDni(dni) + ' temu';
   return fmtDateTime(ts);
 }
 
 // Odstęp MIĘDZY dwoma wpisami — tu data nie ma sensu, więc tylko dwa progi.
-const fmtGap = (ms) => (ms <= AGO_HOURS_CAP ? fmtDur(ms) : fmtDays(ms));
+const fmtGap = (ms) => (ms <= AGO_HOURS_CAP ? fmtDur(ms) : fmtDaysElapsed(ms));
 
 // Temperatura po polsku: przecinek, jedno miejsce po przecinku.
 const fmtTemp = (v) => Number(v).toFixed(1).replace('.', ',') + '°';
@@ -1197,7 +1225,7 @@ function summaryToText(s) {
   linie.push('');
 
   if (s.fevers.length) {
-    linie.push('Gorączka: ' + s.fevers.length + ' pomiarów, najwyższa ' +
+    linie.push('Gorączka: ' + liczPomiary(s.fevers.length) + ', najwyższa ' +
       fmtTemp(s.maxTemp) + ' (' + fmtShortDate(s.maxAt) + ')');
   } else {
     linie.push('Gorączka: nie mierzono');
@@ -1258,7 +1286,7 @@ function renderDoctor() {
     fakty.append(li);
   };
   fakt('Gorączka', s.fevers.length
-    ? s.fevers.length + ' pomiarów · najwyższa ' + fmtTemp(s.maxTemp) + ' (' + fmtShortDate(s.maxAt) + ')'
+    ? liczPomiary(s.fevers.length) + ' · najwyższa ' + fmtTemp(s.maxTemp) + ' (' + fmtShortDate(s.maxAt) + ')'
     : 'nie mierzono');
   fakt('Objawy', s.objawy.length ? s.objawy.map(([k, n]) => k + ' ×' + n).join(', ') : 'brak zapisanych');
   fakt('Leki', s.leki.length ? s.leki.map(([k, n]) => k + ' ×' + n).join(', ') : 'brak zapisanych');
