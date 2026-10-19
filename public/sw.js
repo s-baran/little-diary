@@ -2,7 +2,7 @@
    nawet bez zasięgu. Zapisy i tak kolejkuje app.js w localStorage. */
 
 const CACHE = 'sen-v1';
-const SHELL = ['./', './index.html', './app.js', './style.css', './manifest.webmanifest', './icon-192.png', './icon-512.png', './icon-180.png'];
+const SHELL = ['./', './index.html', './app.js', './style.css', './manifest.webmanifest', './icon-192-v2.png', './icon-512-v2.png', './icon-180-v2.png'];
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));

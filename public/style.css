@@ -57,7 +57,9 @@ button {
 }
 
 .login-box { width: 100%; max-width: 320px; text-align: center; }
-.login-moon { font-size: 56px; color: var(--sleep); line-height: 1; }
+/* Ten sam znak co na ekranie głównym telefonu — tło ikony jest dokładnie
+   w kolorze --bg, więc kafelek wtapia się i zostaje sama karta. */
+.login-mark { display: block; width: 72px; height: 72px; margin: 0 auto; }
 .login-box h1 { margin: 8px 0 28px; font-size: 24px; font-weight: 600; letter-spacing: .04em; }
 
 .login-box input {
