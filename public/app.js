@@ -1899,6 +1899,52 @@ async function logout() {
   location.reload();
 }
 
+/* Przesunięcie palcem po ekranie zmienia kartę: w lewo — następna,
+   w prawo — poprzednia (jak przewijanie stron). Kolejność bierzemy z paska,
+   więc ukryte karty są pomijane. Gest musi być wyraźnie poziomy, inaczej
+   przewijanie listy w pionie przeskakiwałoby karty. Pomijamy start przy
+   samej krawędzi (systemowy gest „wstecz” w iOS) i otwarte panele. */
+const SWIPE_MIN = 60;      // px w poziomie
+const SWIPE_RATIO = 1.5;   // poziom musi przeważać nad pionem
+const SWIPE_MAX_MS = 600;  // wolne przeciąganie to nie gest
+const SWIPE_EDGE = 24;     // px od krawędzi ekranu
+
+let swipe = null;
+
+function stepTab(dir) {
+  const order = [...document.querySelectorAll('.tabs button[data-view]:not(.hidden)')].map((b) => b.dataset.view);
+  const cur = document.querySelector('.tabs button.active');
+  const i = order.indexOf(cur ? cur.dataset.view : '');
+  const next = order[i + dir];
+  if (i < 0 || !next) return;
+  activateTab(next);
+  render();
+  window.scrollTo(0, 0);
+}
+
+$('app').addEventListener('touchstart', (ev) => {
+  swipe = null;
+  if (ev.touches.length !== 1) return;
+  const t = ev.touches[0];
+  if (t.clientX < SWIPE_EDGE || t.clientX > window.innerWidth - SWIPE_EDGE) return;
+  if (ev.target.closest('input, select, textarea, .sheet, .tabs')) return;
+  swipe = { x: t.clientX, y: t.clientY, at: Date.now() };
+}, { passive: true });
+
+$('app').addEventListener('touchend', (ev) => {
+  if (!swipe) return;
+  const t = ev.changedTouches[0];
+  const dx = t.clientX - swipe.x;
+  const dy = t.clientY - swipe.y;
+  const quick = Date.now() - swipe.at < SWIPE_MAX_MS;
+  swipe = null;
+  if (!quick || Math.abs(dx) < SWIPE_MIN || Math.abs(dx) < Math.abs(dy) * SWIPE_RATIO) return;
+  if (document.querySelector('.sheet:not(.hidden)')) return;
+  stepTab(dx < 0 ? 1 : -1);
+}, { passive: true });
+
+$('app').addEventListener('touchcancel', () => { swipe = null; }, { passive: true });
+
 document.querySelector('.tabs').addEventListener('click', (ev) => {
   const b = ev.target.closest('[data-view]');
   if (!b) return;
