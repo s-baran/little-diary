@@ -1047,17 +1047,15 @@ function renderDays() {
         .filter((e) => (e.finish == null ? now : e.finish) > d0 && e.start < d1)
         .reverse();
 
-      const inner = document.createElement('ul');
-      inner.className = 'list day-entries';
+      /* Pusty dzien nie dostaje zadnego komunikatu — suma „0m” i rozbicie
+         „noc 0m · drzemki 0m (0)” w naglowku mowia to samo, a osobne
+         zdanie tylko rozpychalo karte. Zostaje sam przycisk dodawania. */
       if (entries.length) {
+        const inner = document.createElement('ul');
+        inner.className = 'list day-entries';
         for (const e of entries) inner.append(sleepEntryLi(e, now));
-      } else {
-        const empty = document.createElement('li');
-        empty.className = 'empty';
-        empty.textContent = 'Jeszcze nic dziś nie zapisano.';
-        inner.append(empty);
+        li.append(inner);
       }
-      li.append(inner);
 
       /* Przycisk jest w kazdym rozwinietym dniu, wiec nie moze miec id —
          byloby zduplikowane. Dzien bierzemy z `data-day`, zeby edytor
