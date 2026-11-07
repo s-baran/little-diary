@@ -773,3 +773,48 @@ body.sleeping .toggle { background: var(--awake); }
 .sheet-actions .primary { color: #0d1117; background: var(--sleep); }
 .sheet-actions .ghost { border: 1px solid var(--line); color: var(--text); }
 .sheet-actions .danger { color: var(--danger); border: 1px solid var(--line); }
+
+/* ---------- podpowiedzi nazw ---------- */
+
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: -4px 0 14px;
+}
+
+.chip {
+  display: inline-flex;
+  align-items: stretch;
+  max-width: 100%;
+  background: var(--bg-card);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  overflow: hidden;
+}
+
+.chip button {
+  font: inherit;
+  color: var(--text);
+  background: none;
+  border: none;
+  cursor: pointer;
+}
+
+.chip-name {
+  min-width: 0;
+  padding: 9px 4px 9px 14px;
+  font-size: 15px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chip-del {
+  padding: 0 12px 0 8px;
+  font-size: 18px;
+  line-height: 1;
+  color: var(--muted) !important;
+}
+
+.chip button:active { background: var(--bg-soft); }

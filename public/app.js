@@ -372,6 +372,8 @@ async function sync() {
     setDot('ok');
     save();
     render();
+    // Zaległe podpowiedzi z czasu bez zasięgu lecą razem z udanym syncem.
+    if (sugg.ops.length) loadSuggestions();
   } catch (err) {
     lastError = err;
     setDot('off');
@@ -1069,23 +1071,137 @@ function deleteEditor() {
   closeEditor();
 }
 
-// ---------- panel leku ----------
+// ---------- podpowiedzi nazw ----------
 
-// Podpowiedzi w polu nazwy: to, co już kiedyś wpisaliśmy ręcznie.
-function refreshMedNames() {
-  const seen = [];
-  for (const m of allMeds()) {
-    const n = labelOfMed(m);
-    if (m.kind === 'other' && !seen.includes(n)) seen.push(n);
-  }
-  const dl = $('medNames');
-  dl.textContent = '';
-  for (const n of seen.slice(-12)) {
-    const opt = document.createElement('option');
-    opt.value = n;
-    dl.append(opt);
+/* Nazwy wpisane ręcznie w „Inne…” (leki i objawy) zapamiętuje serwer,
+   więc drugi telefon widzi te same podpowiedzi. Lista jest per dziecko —
+   CHILD trafia do każdego żądania, a gdy dojdzie drugie dziecko, wystarczy
+   go tu przełączać. Lokalna kopia i kolejka `ops` działają jak przy
+   wpisach: dopisanie nazwy bez zasięgu poleci na serwer później. */
+const SUGG_KEY = 'sen.sugg';
+const CHILD = 'main';
+const CHIPS_SHOWN = 12;
+
+let sugg = { child: CHILD, med: [], symptom: [], ops: [] };
+let suggBusy = false;
+
+function loadSuggCache() {
+  try {
+    const raw = localStorage.getItem(SUGG_KEY);
+    if (!raw) return;
+    const p = JSON.parse(raw);
+    if (p.child !== CHILD) return;
+    sugg = {
+      child: CHILD,
+      med: Array.isArray(p.med) ? p.med : [],
+      symptom: Array.isArray(p.symptom) ? p.symptom : [],
+      ops: Array.isArray(p.ops) ? p.ops : [],
+    };
+  } catch {}
+}
+
+const saveSuggCache = () => { try { localStorage.setItem(SUGG_KEY, JSON.stringify(sugg)); } catch {} };
+
+const nameKey = (n) => String(n).trim().toLocaleLowerCase('pl-PL');
+const withoutName = (list, name) => list.filter((n) => nameKey(n) !== nameKey(name));
+
+function rememberName(field, name) {
+  name = String(name).trim();
+  if (!name) return;
+  // Lokalnie na górę listy od razu; serwer i tak odeśle swoją kolejność.
+  sugg[field] = [name, ...withoutName(sugg[field], name)];
+  sugg.ops.push({ op: 'add', field, name, at: Date.now() });
+  saveSuggCache();
+  loadSuggestions();
+}
+
+function forgetName(field, name) {
+  sugg[field] = withoutName(sugg[field], name);
+  sugg.ops.push({ op: 'del', field, name });
+  saveSuggCache();
+  for (const id of ['medChips', 'sickChips']) renderChips(id);
+  loadSuggestions();
+}
+
+// Wysyła kolejkę (jeśli jest) i pobiera aktualną listę — jedno żądanie.
+async function loadSuggestions() {
+  if (suggBusy) return;
+  suggBusy = true;
+  const ops = sugg.ops.slice();
+  try {
+    const res = ops.length
+      ? await fetch('api/suggestions', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ child: CHILD, ops }),
+        })
+      : await fetch('api/suggestions?child=' + encodeURIComponent(CHILD));
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    const data = await res.json();
+    // Operacje dopisane w trakcie żądania zostają w kolejce na następną rundę.
+    sugg.ops = sugg.ops.slice(ops.length);
+    sugg.med = data.med || [];
+    sugg.symptom = data.symptom || [];
+    for (const o of sugg.ops) {
+      sugg[o.field] = o.op === 'add' ? [o.name, ...withoutName(sugg[o.field], o.name)] : withoutName(sugg[o.field], o.name);
+    }
+    saveSuggCache();
+    for (const id of ['medChips', 'sickChips']) renderChips(id);
+  } catch {
+    // Bez sieci zostaje lokalna kopia — spróbujemy przy następnym syncu.
+  } finally {
+    suggBusy = false;
   }
 }
+
+/* Podpowiedzi to przyciski pod polem, a nie <datalist>: iOS pokazuje
+   datalist jako pasek nad klawiaturą, łatwy do przeoczenia i nie do
+   odróżnienia od podpowiedzi samej klawiatury. */
+function renderChips(boxId) {
+  const box = $(boxId);
+  const input = $(box.dataset.input);
+  const rowHidden = !!input.closest('.hidden');
+  const typed = nameKey(input.value);
+  const names = sugg[box.dataset.field]
+    .filter((n) => !typed || (nameKey(n).includes(typed) && nameKey(n) !== typed))
+    .slice(0, CHIPS_SHOWN);
+
+  box.textContent = '';
+  box.classList.toggle('hidden', rowHidden || !names.length);
+  for (const n of names) {
+    const chip = document.createElement('span');
+    chip.className = 'chip';
+    const pick = document.createElement('button');
+    pick.type = 'button';
+    pick.className = 'chip-name';
+    pick.dataset.name = n;
+    pick.textContent = n;
+    const del = document.createElement('button');
+    del.type = 'button';
+    del.className = 'chip-del';
+    del.dataset.del = n;
+    del.setAttribute('aria-label', 'Usuń podpowiedź ' + n);
+    del.textContent = '×';
+    chip.append(pick, del);
+    box.append(chip);
+  }
+}
+
+function onChipClick(ev) {
+  const box = ev.currentTarget;
+  const pick = ev.target.closest('[data-name]');
+  const del = ev.target.closest('[data-del]');
+  if (pick) {
+    $(box.dataset.input).value = pick.dataset.name;
+    renderChips(box.id);
+  } else if (del) {
+    if (confirm('Usunąć podpowiedź „' + del.dataset.del + '”? Zapisane wpisy zostają.')) {
+      forgetName(box.dataset.field, del.dataset.del);
+    }
+  }
+}
+
+// ---------- panel leku ----------
 
 // Pole datetime-local ma dokładność do minuty. Gdy użytkownik go nie
 // tknie, zapisujemy oryginalny czas co do milisekundy — inaczej lek
@@ -1104,7 +1220,8 @@ function openMedSheet(id) {
   $('medErr').textContent = '';
   $('medDelete').classList.toggle('hidden', !m);
 
-  refreshMedNames();
+  renderChips('medChips');
+  loadSuggestions();
   $('medSheet').classList.remove('hidden');
   if (!m) setTimeout(() => $('medName').focus(), 50);
 }
@@ -1125,7 +1242,10 @@ function saveMedSheet() {
   if (given > Date.now() + 5 * MIN) { err.textContent = 'Godzina podania jest w przyszłości.'; return; }
 
   const base = editingMed ? state.meds[editingMed] : { id: uid(), deleted: false };
-  act('med', (editingMed ? 'Zapisano: ' : 'Dodano: ') + name, { ...base, given, name, kind: kindFromName(name) });
+  const kind = kindFromName(name);
+  act('med', (editingMed ? 'Zapisano: ' : 'Dodano: ') + name, { ...base, given, name, kind });
+  // Paracetamol i Ibuprom mają własne przyciski — podpowiadamy tylko resztę.
+  if (kind === 'other') rememberName('med', name);
   closeMedSheet();
 }
 
@@ -1401,6 +1521,7 @@ function syncSickFields() {
   const kind = $('sickKind').value;
   $('sickNameRow').classList.toggle('hidden', kind !== 'other');
   $('sickValueRow').classList.toggle('hidden', kind !== 'fever');
+  renderChips('sickChips');
 }
 
 let sickPrefill = null;
@@ -1422,6 +1543,7 @@ function openSickSheet(id, kindForNew) {
   $('sickDelete').classList.toggle('hidden', !s);
 
   syncSickFields();
+  loadSuggestions();
   $('sickSheet').classList.remove('hidden');
   if (!s && $('sickKind').value === 'other') setTimeout(() => $('sickName').focus(), 50);
 }
@@ -1452,6 +1574,7 @@ function saveSickSheet() {
   const base = editingSymp ? state.symptoms[editingSymp] : { id: uid(), deleted: false };
   const zapis = { ...base, at, kind, name: kind === 'other' ? name : '', value, note: $('sickNote').value.trim() };
   act('symp', (editingSymp ? 'Zapisano: ' : 'Dodano: ') + symptomLabel(zapis), zapis);
+  if (kind === 'other') rememberName('symptom', name);
   closeSickSheet();
 }
 
@@ -1669,6 +1792,10 @@ $('medSave').addEventListener('click', saveMedSheet);
 $('medDelete').addEventListener('click', deleteMedSheet);
 $('medSheet').addEventListener('click', (ev) => { if (ev.target.id === 'medSheet') closeMedSheet(); });
 $('medName').addEventListener('keydown', (ev) => { if (ev.key === 'Enter') saveMedSheet(); });
+$('medName').addEventListener('input', () => renderChips('medChips'));
+$('sickName').addEventListener('input', () => renderChips('sickChips'));
+$('medChips').addEventListener('click', onChipClick);
+$('sickChips').addEventListener('click', onChipClick);
 
 /* Kolejność zakładek. Klucze (`today`, `history`, `meds`, `sick`) są
    CELOWO niezmienne — to one siedzą w zapisanych ustawieniach na
@@ -1768,6 +1895,7 @@ function toggleTab(view, visible) {
 async function logout() {
   try { await fetch('api/logout', { method: 'POST' }); } catch {}
   localStorage.removeItem(KEY);
+  localStorage.removeItem(SUGG_KEY);
   location.reload();
 }
 
@@ -1799,11 +1927,13 @@ window.addEventListener('online', sync);
 // ---------- start ----------
 
 load();
+loadSuggCache();
 loadUi();
 render();
 applyTabVisibility();
 showApp();
 sync();
+loadSuggestions();
 
 /* Zegary tykają co sekundę, ale pełne przerysowanie dopiero na zmianie
    minuty — reszta interfejsu i tak operuje na minutach. */

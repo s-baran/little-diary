@@ -228,6 +228,7 @@
     <label id="sickNameRow" class="hidden">Nazwa
       <input type="text" id="sickName" placeholder="np. ból ucha" maxlength="80" autocomplete="off">
     </label>
+    <div class="chips hidden" id="sickChips" data-field="symptom" data-input="sickName"></div>
     <label id="sickValueRow" class="hidden">Temperatura (°C)
       <input type="number" id="sickValue" step="0.1" min="30" max="45" inputmode="decimal">
     </label>
@@ -248,10 +249,10 @@
   <div class="sheet-box">
     <h3 id="medSheetTitle">Inny lek</h3>
     <label>Nazwa
-      <input type="text" id="medName" list="medNames" placeholder="np. Nurofen" autocomplete="off"
+      <input type="text" id="medName" placeholder="np. Nurofen" autocomplete="off"
              enterkeyhint="done" maxlength="80">
     </label>
-    <datalist id="medNames"></datalist>
+    <div class="chips hidden" id="medChips" data-field="med" data-input="medName"></div>
     <label>Godzina podania<input type="datetime-local" id="medGiven"></label>
     <p class="err" id="medErr"></p>
     <div class="sheet-actions">

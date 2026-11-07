@@ -63,6 +63,29 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS idx_symptoms_rev ON symptoms(rev);
 `);
 
+// Podpowiedzi nazw wpisywanych recznie ("Inne..." w lekach i objawach).
+// Osobna tabela zamiast liczenia z historii: przezywa usuniecie wpisu,
+// da sie z niej skasowac literowke i jest wspolna dla obu telefonow.
+// `child` jest od poczatku czescia klucza - drugie dziecko dostanie
+// wlasna liste, a podpowiedzi jednego nie przejda na drugie.
+// `key` to nazwa po trim + lowercase, zeby "nurofen" i "Nurofen " byly
+// jednym wpisem; `name` trzyma pisownie z ostatniego uzycia.
+const suggestionsExisted = !!db.prepare(
+  "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'suggestions'"
+).get();
+db.exec(`
+  CREATE TABLE IF NOT EXISTS suggestions (
+    child     TEXT NOT NULL,
+    field     TEXT NOT NULL,
+    key       TEXT NOT NULL,
+    name      TEXT NOT NULL,
+    uses      INTEGER NOT NULL DEFAULT 0,
+    last_used INTEGER NOT NULL,
+    deleted   INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (child, field, key)
+  );
+`);
+
 const headRev = () =>
   Number(db.prepare('SELECT COALESCE(MAX(rev), 0) AS m FROM events').get().m);
 
@@ -305,6 +328,75 @@ const toSympWire = (r) => ({
   rev: r.rev,
 });
 
+// ---------- podpowiedzi ----------
+
+// Na razie jest jedno dziecko. Identyfikator jest juz w API i w kluczu
+// tabeli, wiec dodanie drugiego nie wymaga migracji podpowiedzi.
+const DEFAULT_CHILD = 'main';
+const CHILD_RE = /^[a-z0-9_-]{1,32}$/;
+const SUGGESTION_FIELDS = new Set(['med', 'symptom']);
+const SUGGESTION_LIMIT = 50;
+
+// toLocaleLowerCase, a nie lower() z SQLite - ten drugi nie zna polskich liter.
+const suggestionKey = (name) => String(name).trim().toLocaleLowerCase('pl-PL');
+
+const readChild = (v) => (v == null || v === '' ? DEFAULT_CHILD : CHILD_RE.test(v) ? v : null);
+
+const addSuggestion = db.prepare(`
+  INSERT INTO suggestions (child, field, key, name, uses, last_used, deleted)
+  VALUES (?, ?, ?, ?, 1, ?, 0)
+  ON CONFLICT(child, field, key) DO UPDATE SET
+    name = excluded.name,
+    uses = CASE WHEN suggestions.deleted THEN 1 ELSE suggestions.uses + 1 END,
+    last_used = MAX(suggestions.last_used, excluded.last_used),
+    deleted = 0
+`);
+const deleteSuggestion = db.prepare(
+  'UPDATE suggestions SET deleted = 1 WHERE child = ? AND field = ? AND key = ?'
+);
+// Najczesciej uzywane na gorze, przy remisie swiezsze.
+const selectSuggestions = db.prepare(`
+  SELECT field, name, uses, last_used FROM suggestions
+  WHERE child = ? AND deleted = 0
+  ORDER BY uses DESC, last_used DESC
+`);
+
+function suggestionsFor(child) {
+  const out = { child, med: [], symptom: [] };
+  for (const r of selectSuggestions.all(child)) {
+    const list = out[r.field];
+    if (list && list.length < SUGGESTION_LIMIT) list.push(r.name);
+  }
+  return out;
+}
+
+function validateSuggestionOp(o) {
+  if (!o || typeof o !== 'object') return 'brak obiektu';
+  if (o.op !== 'add' && o.op !== 'del') return 'zla operacja';
+  if (!SUGGESTION_FIELDS.has(o.field)) return 'zle pole';
+  if (typeof o.name !== 'string' || !o.name.trim() || o.name.length > 80) return 'zla nazwa';
+  if (o.at != null && !Number.isFinite(o.at)) return 'zly czas';
+  return null;
+}
+
+// Jednorazowo przy zakladaniu tabeli: nazwy wpisane dotad recznie trafiaja
+// do podpowiedzi, zeby nie zaczynac od pustej listy. Tylko raz - inaczej
+// skasowana literowka wracalaby po kazdym restarcie.
+if (!suggestionsExisted) {
+  const seed = [
+    ...db.prepare("SELECT name, given AS at FROM meds WHERE kind = 'other' AND deleted = 0 AND name IS NOT NULL").all()
+      .map((r) => ({ field: 'med', ...r })),
+    ...db.prepare("SELECT name, at FROM symptoms WHERE kind = 'other' AND deleted = 0 AND name IS NOT NULL").all()
+      .map((r) => ({ field: 'symptom', ...r })),
+  ].sort((a, b) => a.at - b.at);
+  db.exec('BEGIN');
+  for (const r of seed) {
+    if (r.name.trim()) addSuggestion.run(DEFAULT_CHILD, r.field, suggestionKey(r.name), r.name.trim(), r.at);
+  }
+  db.exec('COMMIT');
+  if (seed.length) console.log('podpowiedzi: zaimportowano ' + seed.length + ' wpisow z historii');
+}
+
 // ---------- static ----------
 
 const MIME = {
@@ -488,6 +580,48 @@ const server = http.createServer(async (req, res) => {
         meds: selectMedsSince.all(medsSince).map(toMedWire),
         symptoms: selectSympSince.all(sympSince).map(toSympWire),
       });
+    }
+
+    // GET  /api/suggestions?child=main  -> { child, med: [...], symptom: [...] }
+    // POST /api/suggestions { child, ops: [{op:'add'|'del', field, name, at}] }
+    // Operacje ida paczka, bo telefon offline zbiera je w kolejce.
+    if (urlPath === '/api/suggestions' && req.method === 'GET') {
+      const child = readChild(new URL(req.url, 'http://x').searchParams.get('child'));
+      if (!child) return json(res, 400, { error: 'zle dziecko' });
+      return json(res, 200, suggestionsFor(child));
+    }
+
+    if (urlPath === '/api/suggestions' && req.method === 'POST') {
+      let body;
+      try { body = JSON.parse(await readBody(req, 64 * 1024)); }
+      catch { return json(res, 400, { error: 'bad json' }); }
+      const child = readChild(body.child);
+      if (!child) return json(res, 400, { error: 'zle dziecko' });
+      const ops = Array.isArray(body.ops) ? body.ops : [];
+      if (ops.length > 200) return json(res, 400, { error: 'za duzo operacji' });
+      for (const o of ops) {
+        const bad = validateSuggestionOp(o);
+        if (bad) return json(res, 400, { error: 'odrzucona podpowiedz: ' + bad });
+      }
+      if (ops.length) {
+        db.exec('BEGIN IMMEDIATE');
+        try {
+          for (const o of ops) {
+            const name = o.name.trim();
+            if (o.op === 'add') {
+              addSuggestion.run(child, o.field, suggestionKey(name), name, Math.round(o.at || Date.now()));
+            } else {
+              deleteSuggestion.run(child, o.field, suggestionKey(name));
+            }
+          }
+          db.exec('COMMIT');
+        } catch (err) {
+          db.exec('ROLLBACK');
+          console.error('suggestions failed', err);
+          return json(res, 500, { error: 'zapis nieudany' });
+        }
+      }
+      return json(res, 200, suggestionsFor(child));
     }
 
     return json(res, 404, { error: 'not found' });

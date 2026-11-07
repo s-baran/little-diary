@@ -38,6 +38,16 @@ W lekach **nazwa jest źródłem prawdy, a `kind` z niej wynika** (`kindFromName
 
 W objawach `value` jest wypełnione **tylko dla gorączki** (stopnie C) — reszta to samo „było o tej godzinie”. Oś czasu w zakładce Choroba łączy objawy z lekami, bo w gabinecie liczy się ciąg „39,2 → paracetamol → 38,1”, a nie dwie osobne listy.
 
+### Podpowiedzi nazw
+
+Nazwy wpisane ręcznie w „Inne…” (leki i objawy) trafiają do tabeli `suggestions` przez `GET/POST /api/suggestions` i są wspólne dla obu telefonów. Podpowiedzi pojawiają się jako przyciski pod polem nazwy. Literówkę można z nich usunąć krzyżykiem, a zapisane wpisy zostają.
+
+```
+suggestions(child TEXT, field TEXT, key TEXT, name TEXT, uses INTEGER, last_used INTEGER, deleted INTEGER)  PK(child, field, key)
+```
+
+`child` jest w kluczu od początku (na razie zawsze `main`), żeby drugie dziecko miało własną listę bez migracji. `key` to nazwa po `trim` i małych literach, więc „Nurofen” i „nurofen ” to jeden wpis. Przy założeniu tabeli serwer **jednorazowo** importuje nazwy z istniejącej historii. Nie robi tego przy każdym starcie, bo usunięta literówka by wracała.
+
 Każda tabela ma **własny licznik `rev`**, więc dopisywanie kolejnych rodzajów zapisów nie rusza numeracji już istniejących.
 
 ### Czas względny
