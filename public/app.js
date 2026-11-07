@@ -1899,55 +1899,152 @@ async function logout() {
   location.reload();
 }
 
-/* Przesunięcie palcem po ekranie zmienia kartę: w lewo — następna,
-   w prawo — poprzednia (jak przewijanie stron). Kolejność bierzemy z paska,
-   więc ukryte karty są pomijane. Gest musi być wyraźnie poziomy, inaczej
-   przewijanie listy w pionie przeskakiwałoby karty. Pomijamy start przy
-   samej krawędzi (systemowy gest „wstecz” w iOS) i otwarte panele. */
-const SWIPE_MIN = 60;      // px w poziomie
-const SWIPE_RATIO = 1.5;   // poziom musi przeważać nad pionem
-const SWIPE_MAX_MS = 600;  // wolne przeciąganie to nie gest
-const SWIPE_EDGE = 24;     // px od krawędzi ekranu
+/* Przesunięcie palcem zmienia kartę: w lewo — następna, w prawo —
+   poprzednia (jak przewijanie stron). Kolejność bierzemy z paska, więc
+   ukryte karty są pomijane.
+
+   Karta jedzie za palcem, a sąsiednia jest wyrenderowana obok i wjeżdża
+   razem z nią — bez mignięcia przy przełączeniu. Po puszczeniu karta
+   dojeżdża do końca, gdy przesunięto ją o ćwierć ekranu albo rzucono
+   szybkim ruchem; inaczej wraca na miejsce. Na skrajnej karcie ruch jest
+   stłumiony („gumka”), żeby było widać, że dalej nic nie ma.
+
+   Kierunek ustalamy po pierwszych kilkunastu pikselach: pionowy ruch to
+   zwykłe przewijanie i gest się wyłącza, poziomy blokuje przewijanie. */
+const SWIPE_LOCK = 10;       // px, po których rozstrzygamy kierunek
+const SWIPE_RATIO = 1.2;     // poziom musi przeważać nad pionem
+const SWIPE_COMMIT = 0.25;   // część szerokości, od której przełączamy
+const SWIPE_FLING = 0.5;     // px/ms — szybki rzut przełącza mimo krótkiej drogi
+const SWIPE_EDGE = 24;       // px od krawędzi ekranu (systemowe „wstecz” w iOS)
+const SWIPE_GAP = 32;        // odstęp między kartami w trakcie przesuwania
+const SWIPE_MS = 220;
 
 let swipe = null;
+let swipeAnimating = false;
 
-function stepTab(dir) {
-  const order = [...document.querySelectorAll('.tabs button[data-view]:not(.hidden)')].map((b) => b.dataset.view);
-  const cur = document.querySelector('.tabs button.active');
-  const i = order.indexOf(cur ? cur.dataset.view : '');
-  const next = order[i + dir];
-  if (i < 0 || !next) return;
-  activateTab(next);
-  render();
-  window.scrollTo(0, 0);
+const tabOrder = () =>
+  [...document.querySelectorAll('.tabs button[data-view]:not(.hidden)')].map((b) => b.dataset.view);
+
+const activeView = () => {
+  const b = document.querySelector('.tabs button.active');
+  return b ? b.dataset.view : null;
+};
+
+const reducedMotion = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+function neighbourOf(view, dir) {
+  const order = tabOrder();
+  const i = order.indexOf(view);
+  return i < 0 ? null : order[i + dir] || null;
+}
+
+// Sąsiad stoi obok bieżącej karty, w tym samym miejscu dokumentu.
+function placeNeighbour(cur, view) {
+  const el = $('view-' + view);
+  el.classList.remove('hidden');
+  el.classList.add('swipe-peer');
+  el.style.top = cur.offsetTop + 'px';
+  el.style.left = cur.offsetLeft + 'px';
+  el.style.width = cur.offsetWidth + 'px';
+  return el;
+}
+
+function setOffsets(s, dx) {
+  s.cur.style.transform = `translate3d(${dx}px,0,0)`;
+  if (s.peer) s.peer.style.transform = `translate3d(${dx + s.dir * (s.width + SWIPE_GAP)}px,0,0)`;
+}
+
+function clearSwipeStyles(el) {
+  if (!el) return;
+  el.classList.remove('swipe-peer', 'swipe-anim');
+  el.style.transform = el.style.top = el.style.left = el.style.width = '';
+}
+
+function finishSwipe(commit) {
+  const s = swipe;
+  swipe = null;
+  const done = () => {
+    clearSwipeStyles(s.cur);
+    if (s.peer) {
+      clearSwipeStyles(s.peer);
+      if (commit) activateTab(s.peerView);
+      else s.peer.classList.add('hidden');
+    }
+    swipeAnimating = false;
+  };
+  const target = commit ? -s.dir * (s.width + SWIPE_GAP) : 0;
+  if (reducedMotion()) return done();
+
+  swipeAnimating = true;
+  for (const el of [s.cur, s.peer]) if (el) el.classList.add('swipe-anim');
+  setOffsets(s, target);
+  // transitionend potrafi nie przyjść (karta już stała w miejscu) — stąd timer.
+  setTimeout(done, SWIPE_MS + 30);
 }
 
 /* Nasłuch na całym dokumencie, nie na <main>: <main> kończy się razem
    z treścią, więc na karcie z jednym wpisem puste tło pod nim nie łapało
    gestu. Ekran logowania i otwarte panele odpadają osobno. */
 document.addEventListener('touchstart', (ev) => {
-  swipe = null;
+  if (swipe || swipeAnimating) return;
   if (ev.touches.length !== 1) return;
   if ($('app').classList.contains('hidden')) return;
+  if (document.querySelector('.sheet:not(.hidden)')) return;
   const t = ev.touches[0];
   if (t.clientX < SWIPE_EDGE || t.clientX > window.innerWidth - SWIPE_EDGE) return;
   if (ev.target.closest('input, select, textarea, .sheet, .tabs')) return;
-  swipe = { x: t.clientX, y: t.clientY, at: Date.now() };
+  const view = activeView();
+  if (!view) return;
+  swipe = { x: t.clientX, y: t.clientY, view, cur: $('view-' + view), locked: false,
+            dir: 0, peer: null, peerView: null, width: 0, lastX: t.clientX, lastAt: Date.now(), v: 0 };
 }, { passive: true });
+
+document.addEventListener('touchmove', (ev) => {
+  const s = swipe;
+  if (!s) return;
+  const t = ev.touches[0];
+  const dx = t.clientX - s.x;
+  const dy = t.clientY - s.y;
+
+  if (!s.locked) {
+    if (Math.abs(dx) < SWIPE_LOCK && Math.abs(dy) < SWIPE_LOCK) return;
+    if (Math.abs(dx) < Math.abs(dy) * SWIPE_RATIO) { swipe = null; return; }   // to przewijanie
+    s.locked = true;
+    s.width = s.cur.offsetWidth;
+  }
+  ev.preventDefault();   // poziomy gest — strona nie przewija się w pionie
+
+  // Kierunek może się zmienić w trakcie (palec wraca) — wtedy podmieniamy sąsiada.
+  const dir = dx < 0 ? 1 : -1;
+  if (dir !== s.dir) {
+    if (s.peer) { clearSwipeStyles(s.peer); s.peer.classList.add('hidden'); }
+    s.dir = dir;
+    s.peerView = neighbourOf(s.view, dir);
+    s.peer = s.peerView ? placeNeighbour(s.cur, s.peerView) : null;
+  }
+
+  const now = Date.now();
+  if (now > s.lastAt) s.v = (t.clientX - s.lastX) / (now - s.lastAt);
+  s.lastX = t.clientX;
+  s.lastAt = now;
+
+  setOffsets(s, s.peer ? dx : dx / 3);
+}, { passive: false });
 
 document.addEventListener('touchend', (ev) => {
-  if (!swipe) return;
-  const t = ev.changedTouches[0];
-  const dx = t.clientX - swipe.x;
-  const dy = t.clientY - swipe.y;
-  const quick = Date.now() - swipe.at < SWIPE_MAX_MS;
-  swipe = null;
-  if (!quick || Math.abs(dx) < SWIPE_MIN || Math.abs(dx) < Math.abs(dy) * SWIPE_RATIO) return;
-  if (document.querySelector('.sheet:not(.hidden)')) return;
-  stepTab(dx < 0 ? 1 : -1);
+  const s = swipe;
+  if (!s) return;
+  if (!s.locked) { swipe = null; return; }
+  const dx = ev.changedTouches[0].clientX - s.x;
+  const far = Math.abs(dx) > s.width * SWIPE_COMMIT;
+  const flung = Math.abs(s.v) > SWIPE_FLING && Math.sign(s.v) === Math.sign(dx);
+  finishSwipe(!!s.peer && (far || flung));
 }, { passive: true });
 
-document.addEventListener('touchcancel', () => { swipe = null; }, { passive: true });
+document.addEventListener('touchcancel', () => {
+  if (swipe && swipe.locked) finishSwipe(false);
+  else swipe = null;
+}, { passive: true });
 
 document.querySelector('.tabs').addEventListener('click', (ev) => {
   const b = ev.target.closest('[data-view]');

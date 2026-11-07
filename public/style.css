@@ -89,7 +89,20 @@ button {
 
 /* ---------- układ ---------- */
 
-main { max-width: 560px; margin: 0 auto; padding: 0 16px 92px; }
+main {
+  position: relative;
+  max-width: 560px;
+  margin: 0 auto;
+  padding: 0 16px 92px;
+  /* Sąsiednia karta w trakcie przesuwania stoi poza ekranem — bez tego
+     strona dostałaby poziomy pasek przewijania. */
+  overflow-x: hidden;
+  overflow-x: clip;
+}
+
+/* Przesuwanie kart palcem (app.js, touchmove). */
+.swipe-peer { position: absolute; }
+.swipe-anim { transition: transform 220ms cubic-bezier(.2, .7, .3, 1); }
 
 .topbar {
   display: flex;
