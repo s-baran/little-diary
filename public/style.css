@@ -535,10 +535,13 @@ body.sleeping .toggle { background: var(--awake); }
    więc liczy się każdy wiersz, a nie estetyka wysuwanej szuflady. */
 .sheet.full { align-items: stretch; }
 
+/* Ten panel przewija się od środka (`.doc-body`), więc samo pudełko nie
+   może mieć drugiego paska przewijania odziedziczonego po `.sheet-box`. */
 .doc-box {
   display: flex;
   flex-direction: column;
   max-height: 100%;
+  overflow: hidden;
   border-radius: 0;
   padding-top: calc(14px + env(safe-area-inset-top));
 }
@@ -811,9 +814,17 @@ body.sleeping .toggle { background: var(--awake); }
 
 /* ---------- panel edycji ---------- */
 
+/* Wysokość bierzemy z `--vvh` (visualViewport), a nie z viewportu
+   layoutowego: iOS przy otwarciu klawiatury NIE zmniejsza tego drugiego,
+   więc `inset: 0` zostawiało dół panelu — razem z Anuluj i Zapisz —
+   pod klawiaturą. Zmienną ustawia `syncViewport()` w app.js. */
 .sheet {
   position: fixed;
-  inset: 0;
+  left: 0;
+  right: 0;
+  top: var(--vvtop, 0px);
+  bottom: auto;
+  height: var(--vvh, 100%);
   display: flex;
   align-items: flex-end;
   justify-content: center;
@@ -821,10 +832,17 @@ body.sleeping .toggle { background: var(--awake); }
   z-index: 40;
 }
 
+/* Treść się przewija, przyciski zostają przyklejone do dołu panelu —
+   dolny padding przeniesiony do `.sheet-actions`, żeby przyklejony rząd
+   siadał równo z krawędzią, a nie nad pustym marginesem. */
 .sheet-box {
   width: 100%;
   max-width: 560px;
-  padding: 22px 18px calc(22px + env(safe-area-inset-bottom));
+  max-height: 100%;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  padding: 22px 18px 0;
   background: var(--bg-soft);
   border-radius: 22px 22px 0 0;
   border-top: 1px solid var(--line);
@@ -864,7 +882,17 @@ body.sleeping .toggle { background: var(--awake); }
 #clockWhen { margin: 10px 0 0; font-size: 14px; text-align: center; }
 .err { min-height: 18px; margin: 8px 0 0; font-size: 13px; color: var(--danger); }
 
-.sheet-actions { display: flex; gap: 8px; margin-top: 16px; }
+.sheet-actions {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  display: flex;
+  gap: 8px;
+  margin-top: 16px;
+  padding: 10px 0 calc(14px + env(safe-area-inset-bottom));
+  background: var(--bg-soft);
+}
+
 .sheet-actions button { flex: 1; padding: 14px; font-size: 15px; font-weight: 600; border-radius: 12px; }
 .sheet-actions .primary { color: #0d1117; background: var(--sleep); }
 .sheet-actions .ghost { border: 1px solid var(--line); color: var(--text); }

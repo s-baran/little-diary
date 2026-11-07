@@ -1847,6 +1847,44 @@ function stepKid(dir) {
   return true;
 }
 
+// ---------- klawiatura na telefonie ----------
+
+/* Na iOS otwarcie klawiatury NIE zmniejsza viewportu layoutowego, więc
+   `position: fixed` nadal rozciąga panel na cały ekran, a jego dół —
+   z przyciskami Anuluj i Zapisz — chowa się pod klawiaturą. Jedyne,
+   co o tym wie, to visualViewport; przepisujemy go do zmiennych CSS,
+   z których korzysta `.sheet`. */
+function syncViewport() {
+  const vv = window.visualViewport;
+  if (!vv) return;
+  const root = document.documentElement.style;
+  root.setProperty('--vvh', vv.height + 'px');
+  root.setProperty('--vvtop', vv.offsetTop + 'px');
+}
+
+if (window.visualViewport) {
+  visualViewport.addEventListener('resize', syncViewport);
+  visualViewport.addEventListener('scroll', syncViewport);
+  syncViewport();
+}
+// Zapasowo także `window.resize` — nie każda przeglądarka wysyła przy
+// zmianie rozmiaru zdarzenie z visualViewport, a wtedy panel zostałby
+// z poprzednią wysokością.
+window.addEventListener('resize', syncViewport);
+
+/* Samo zmieszczenie panelu nie wystarczy — pole, w które właśnie
+   kliknięto, może zostać poza widokiem. Czekamy, aż klawiatura skończy
+   wjeżdżać, i dociągamy je na środek. */
+document.addEventListener('focusin', (ev) => {
+  const pole = ev.target.closest('input, select, textarea');
+  if (!pole || !pole.closest('.sheet')) return;
+  // Klawiatura wjeżdża z animacją i bywa, że zdarzenie o zmianie
+  // widocznego obszaru przychodzi po niej — przeliczamy kilka razy,
+  // zamiast zgadywać jeden moment.
+  for (const t of [50, 250, 500]) setTimeout(syncViewport, t);
+  setTimeout(() => pole.scrollIntoView({ block: 'center', behavior: 'smooth' }), 350);
+});
+
 // ---------- znikający dymek ----------
 
 const TOAST_UNDO_MS = 5000;   // tyle trwa okno na „Cofnij”
