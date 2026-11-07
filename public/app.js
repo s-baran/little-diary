@@ -1059,15 +1059,15 @@ function renderDays() {
       }
       li.append(inner);
 
-      // Reczny wpis dodaje sie tylko w dzisiejszym dniu — tak jak dotad.
-      if (i === 0) {
-        const add = document.createElement('button');
-        add.className = 'ghost';
-        add.id = 'addManual';
-        add.type = 'button';
-        add.textContent = '+ Dodaj wpis ręcznie';
-        li.append(add);
-      }
+      /* Przycisk jest w kazdym rozwinietym dniu, wiec nie moze miec id —
+         byloby zduplikowane. Dzien bierzemy z `data-day`, zeby edytor
+         otwarl sie z data TEGO panelu, a nie dzisiejsza. */
+      const add = document.createElement('button');
+      add.className = 'ghost add-manual';
+      add.type = 'button';
+      add.dataset.day = String(d0);
+      add.textContent = '+ Dodaj wpis ręcznie';
+      li.append(add);
     }
 
     list.append(li);
@@ -1216,18 +1216,35 @@ function saveClock() {
 
 // ---------- panel edycji ----------
 
-function openEditor(id) {
+/* `dayStart` (polnoc dnia) jest opcjonalne i dotyczy tylko nowego wpisu:
+   przycisk „Dodaj wpis recznie” w rozwinietym dniu podaje swoja dobe, zeby
+   nie trzeba bylo przestawiac daty. Dla dnia przeszlego proponujemy
+   12:00-13:00 — prawdopodobna drzemka, godziny uzytkownik i tak poprawia.
+   Dzis zostaje po staremu: godzina temu → teraz. */
+function openEditor(id, dayStart) {
   editing = id;
   const e = id ? state.events[id] : null;
   const now = Date.now();
 
+  let newStart = now - HOUR;
+  let newEnd = now;
+  if (!e && dayStart != null && dayStart !== startOfDay(now)) {
+    // setHours, nie dodawanie godzin do polnocy: w dniu zmiany czasu
+    // d0 + 12h nie wypada o 12:00.
+    const d = new Date(dayStart);
+    d.setHours(12, 0, 0, 0);
+    newStart = d.getTime();
+    d.setHours(13, 0, 0, 0);
+    newEnd = d.getTime();
+  }
+
   $('editTitle').textContent = e ? 'Edytuj wpis' : 'Nowy wpis';
-  $('editStart').value = toLocalInput(e ? e.start : now - HOUR);
-  $('editEnd').value = e ? (e.finish == null ? '' : toLocalInput(e.finish)) : toLocalInput(now);
+  $('editStart').value = toLocalInput(e ? e.start : newStart);
+  $('editEnd').value = e ? (e.finish == null ? '' : toLocalInput(e.finish)) : toLocalInput(newEnd);
   $('editErr').textContent = '';
   $('editDelete').classList.toggle('hidden', !e);
 
-  const type = e ? e.type : autoType(now - HOUR);
+  const type = e ? e.type : autoType(newStart);
   for (const b of $('editType').children) b.classList.toggle('active', b.dataset.type === type);
 
   $('editor').classList.remove('hidden');
@@ -2094,9 +2111,10 @@ $('clockInput').addEventListener('input', () => {
    elementow. Wpis jest wazniejszy od naglowka — stukniecie w niego nie
    moze po drodze zwinac dnia. */
 $('daysList').addEventListener('click', (ev) => {
+  const add = ev.target.closest('.add-manual');
+  if (add) return openEditor(null, Number(add.dataset.day));
   const entry = ev.target.closest('li[data-id]');
   if (entry) return openEditor(entry.dataset.id);
-  if (ev.target.closest('#addManual')) return openEditor(null);
   const head = ev.target.closest('.day-head');
   if (head) toggleDay(Number(head.closest('li[data-day]').dataset.day));
 });
