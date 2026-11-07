@@ -75,9 +75,8 @@
       <div class="stat"><b id="statAwake">0h 0m</b><span>aktywność</span></div>
     </div>
 
-    <h2 class="section-title">Dziś</h2>
-    <ul class="list" id="todayList"></ul>
-    <button class="ghost" id="addManual">+ Dodaj wpis ręcznie</button>
+    <h2 class="section-title">Dni</h2>
+    <ul class="days" id="daysList"></ul>
   </section>
 
   <section id="view-meds" class="view hidden">
@@ -133,14 +132,8 @@
     <ul class="list" id="sickList"></ul>
   </section>
 
-  <section id="view-history" class="view hidden">
-    <h2 class="section-title">Ostatnie 14 dni</h2>
-    <ul class="days" id="daysList"></ul>
-  </section>
-
   <nav class="tabs">
     <button data-view="today" class="active">Sen</button>
-    <button data-view="history">Historia Snu</button>
     <button data-view="meds">Leki</button>
     <button data-view="sick">Przebieg Choroby</button>
   </nav>

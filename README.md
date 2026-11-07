@@ -2,7 +2,7 @@
 
 Dzienniczek dziecka jako PWA. Prywatna apka na dwa telefony — sen, leki i przebieg choroby w jednym miejscu.
 
-Cztery zakładki: **Sen** (przycisk zaśnięcia, licznik, sen nocny/drzemki, sumy dobowe), **Historia Snu** (14 dni), **Leki** (podania i odstępy między dawkami tego samego preparatu) oraz **Przebieg Choroby** (objawy jednym tapnięciem, temperatura z wykresem, wspólna oś czasu z lekami i podsumowanie dla pediatry). Karty można ukrywać w ustawieniach pod hamburgerem — per urządzenie. Instaluje się przez „Dodaj do ekranu początkowego" — bez App Store, bez podpisów Apple, bez konta developerskiego.
+Trzy zakładki: **Sen** (przycisk zaśnięcia, licznik, sen nocny/drzemki, sumy dobowe i rozwijana lista 14 dni z pojedynczymi wpisami), **Leki** (podania i odstępy między dawkami tego samego preparatu) oraz **Przebieg Choroby** (objawy jednym tapnięciem, temperatura z wykresem, wspólna oś czasu z lekami i podsumowanie dla pediatry). Karty można ukrywać w ustawieniach pod hamburgerem — per urządzenie. Instaluje się przez „Dodaj do ekranu początkowego" — bez App Store, bez podpisów Apple, bez konta developerskiego.
 
 Apka **tylko zapisuje fakty**. Nie liczy dawek, nie podpowiada, kiedy wolno podać kolejną, nie interpretuje objawów i nie ostrzega przed niczym — to świadoma decyzja, bo takie podpowiedzi byłyby poradą medyczną. Linie na wykresie temperatury są wyłącznie podziałką, nie progiem alarmowym.
 

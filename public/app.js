@@ -521,7 +521,7 @@ function render() {
   renderToday();
   renderSick();
   renderMeds();
-  renderHistory();
+  renderDays();
 }
 
 /* Pusty zegar nie dostaje atrapy w stylu „--:--” ani samotnej kreski —
@@ -616,47 +616,6 @@ function renderToday() {
     $('statNaps').textContent = fmtDur(sleepIn(d0, d1, 'nap'));
     $('statNight').textContent = fmtDur(sleepIn(d0, d1, 'night'));
     $('statAwake').textContent = fmtDur(Math.min(now, d1) - coverFrom - sleep);
-  }
-
-  const todays = todayEvents.slice().reverse();
-
-  const list = $('todayList');
-  list.textContent = '';
-
-  if (!todays.length) {
-    const li = document.createElement('li');
-    li.className = 'empty';
-    li.textContent = 'Jeszcze nic dziś nie zapisano.';
-    list.append(li);
-    return;
-  }
-
-  for (const e of todays) {
-    const li = document.createElement('li');
-    li.dataset.id = e.id;
-
-    const pill = document.createElement('div');
-    pill.className = 'pill' + (e.type === 'nap' ? ' nap' : '');
-
-    const box = document.createElement('div');
-    box.className = 'entry';
-
-    const time = document.createElement('div');
-    time.className = 'entry-time';
-    time.textContent = fmtTime(e.start) + ' – ' + (e.finish == null ? 'teraz' : fmtTime(e.finish));
-
-    const meta = document.createElement('div');
-    meta.className = 'entry-meta';
-    const crossesDay = e.finish != null && startOfDay(e.finish) !== startOfDay(e.start);
-    meta.textContent = (e.type === 'night' ? 'Sen nocny' : 'Drzemka') + (crossesDay ? ' · przez północ' : '');
-
-    const dur = document.createElement('div');
-    dur.className = 'entry-dur' + (e.finish == null ? ' entry-live' : '');
-    dur.textContent = fmtDur((e.finish == null ? now : e.finish) - e.start);
-
-    box.append(time, meta);
-    li.append(pill, box, dur);
-    list.append(li);
   }
 }
 
@@ -958,10 +917,66 @@ function renderMeds() {
   }
 }
 
-function renderHistory() {
+/* Wiersz pojedynczego wpisu snu. Ten sam wyglad w kazdym dniu listy,
+   wiec dzien dzisiejszy i dzien z zeszlego tygodnia edytuje sie identycznie. */
+function sleepEntryLi(e, now) {
+  const li = document.createElement('li');
+  li.dataset.id = e.id;
+
+  const pill = document.createElement('div');
+  pill.className = 'pill' + (e.type === 'nap' ? ' nap' : '');
+
+  const box = document.createElement('div');
+  box.className = 'entry';
+
+  const time = document.createElement('div');
+  time.className = 'entry-time';
+  time.textContent = fmtTime(e.start) + ' – ' + (e.finish == null ? 'teraz' : fmtTime(e.finish));
+
+  const meta = document.createElement('div');
+  meta.className = 'entry-meta';
+  const crossesDay = e.finish != null && startOfDay(e.finish) !== startOfDay(e.start);
+  meta.textContent = (e.type === 'night' ? 'Sen nocny' : 'Drzemka') + (crossesDay ? ' · przez północ' : '');
+
+  const dur = document.createElement('div');
+  dur.className = 'entry-dur' + (e.finish == null ? ' entry-live' : '');
+  dur.textContent = fmtDur((e.finish == null ? now : e.finish) - e.start);
+
+  box.append(time, meta);
+  li.append(pill, box, dur);
+  return li;
+}
+
+/* Rozwiniete dni trzymamy w ZMIENNEJ JS, nie w DOM-ie ani w klasie CSS:
+   render() przebudowuje te liste przy kazdej zmianie minuty, po kazdym
+   zapisie i po synchronizacji, wiec stan zapisany w drzewie zwijalby sie
+   uzytkownikowi pod palcami w losowym momencie.
+
+   Dwa zbiory, a nie jeden: `on` to dni rozwiniete recznie, `off` recznie
+   zwiniete. Dzisiejszy dzien jest otwarty domyslnie — takze po przejsciu
+   polnocy, kiedy "dzis" staje sie innym timestampem. */
+const dayOpen = { on: new Set(), off: new Set() };
+
+const isDayOpen = (d0, isToday) => dayOpen.on.has(d0) || (isToday && !dayOpen.off.has(d0));
+
+function toggleDay(d0) {
+  const isToday = d0 === startOfDay(Date.now());
+  if (isDayOpen(d0, isToday)) {
+    dayOpen.on.delete(d0);
+    dayOpen.off.add(d0);
+  } else {
+    dayOpen.off.delete(d0);
+    dayOpen.on.add(d0);
+  }
+  renderDays();
+}
+
+function renderDays() {
   const list = $('daysList');
   list.textContent = '';
-  const today = startOfDay(Date.now());
+  const now = Date.now();
+  const today = startOfDay(now);
+  const events = allEvents();
 
   for (let i = 0; i < 14; i++) {
     const d0 = today - i * DAY;
@@ -971,10 +986,16 @@ function renderHistory() {
     const night = sleepIn(d0, d1, 'night');
     if (!total && i > 0) continue;
 
-    const li = document.createElement('li');
+    const open = isDayOpen(d0, i === 0);
 
-    const head = document.createElement('div');
+    const li = document.createElement('li');
+    li.className = 'day' + (open ? ' open' : '');
+    li.dataset.day = String(d0);
+
+    const head = document.createElement('button');
+    head.type = 'button';
     head.className = 'day-head';
+    head.setAttribute('aria-expanded', open ? 'true' : 'false');
 
     const name = document.createElement('span');
     name.className = 'day-name';
@@ -987,20 +1008,26 @@ function renderHistory() {
     tot.className = 'day-total';
     tot.textContent = fmtDur(total);
 
-    head.append(name, tot);
+    const caret = document.createElement('span');
+    caret.className = 'day-caret';
+    caret.setAttribute('aria-hidden', 'true');
+    caret.textContent = open ? '▾' : '▸';
+
+    head.append(name, tot, caret);
 
     const sub = document.createElement('div');
     sub.className = 'day-sub';
-    const napCount = allEvents().filter(
+    const napCount = events.filter(
       (e) => e.type === 'nap' && e.start >= d0 && e.start < d1
     ).length;
     sub.textContent = `noc ${fmtDur(night)} · drzemki ${fmtDur(naps)} (${napCount})`;
 
-    // Pasek doby: gdzie w ciągu 24h wypadał sen.
+    // Pasek doby: gdzie w ciagu 24h wypadal sen. Zostaje w kazdym stanie,
+    // bo to jedyny element dajacy obraz rytmu doby jednym spojrzeniem.
     const bar = document.createElement('div');
     bar.className = 'bar';
-    for (const e of allEvents()) {
-      const end = e.finish == null ? Date.now() : e.finish;
+    for (const e of events) {
+      const end = e.finish == null ? now : e.finish;
       const from = Math.max(e.start, d0);
       const to = Math.min(end, d1);
       if (to <= from) continue;
@@ -1012,6 +1039,37 @@ function renderHistory() {
     }
 
     li.append(head, sub, bar);
+
+    if (open) {
+      /* Wpisy dnia: wszystko, co zahacza o te dobe, wiec noc przez polnoc
+         da sie otworzyc i poprawic z obu dni. */
+      const entries = events
+        .filter((e) => (e.finish == null ? now : e.finish) > d0 && e.start < d1)
+        .reverse();
+
+      const inner = document.createElement('ul');
+      inner.className = 'list day-entries';
+      if (entries.length) {
+        for (const e of entries) inner.append(sleepEntryLi(e, now));
+      } else {
+        const empty = document.createElement('li');
+        empty.className = 'empty';
+        empty.textContent = 'Jeszcze nic dziś nie zapisano.';
+        inner.append(empty);
+      }
+      li.append(inner);
+
+      // Reczny wpis dodaje sie tylko w dzisiejszym dniu — tak jak dotad.
+      if (i === 0) {
+        const add = document.createElement('button');
+        add.className = 'ghost';
+        add.id = 'addManual';
+        add.type = 'button';
+        add.textContent = '+ Dodaj wpis ręcznie';
+        li.append(add);
+      }
+    }
+
     list.append(li);
   }
 
@@ -2031,12 +2089,17 @@ $('clockInput').addEventListener('input', () => {
   $('clockWhen').textContent = describeClock(resolveClock($('clockInput').value, Date.now()), Date.now());
 });
 
-$('todayList').addEventListener('click', (ev) => {
-  const li = ev.target.closest('li[data-id]');
-  if (li) openEditor(li.dataset.id);
+/* Jedna delegacja na calej liscie dni: wiersze i przycisk sa odbudowywane
+   przy kazdym renderze, wiec nie da sie podpiac sluchaczy do konkretnych
+   elementow. Wpis jest wazniejszy od naglowka — stukniecie w niego nie
+   moze po drodze zwinac dnia. */
+$('daysList').addEventListener('click', (ev) => {
+  const entry = ev.target.closest('li[data-id]');
+  if (entry) return openEditor(entry.dataset.id);
+  if (ev.target.closest('#addManual')) return openEditor(null);
+  const head = ev.target.closest('.day-head');
+  if (head) toggleDay(Number(head.closest('li[data-day]').dataset.day));
 });
-
-$('addManual').addEventListener('click', () => openEditor(null));
 $('editCancel').addEventListener('click', closeEditor);
 $('editSave').addEventListener('click', saveEditor);
 $('editDelete').addEventListener('click', deleteEditor);
@@ -2121,12 +2184,12 @@ $('sickName').addEventListener('input', () => renderChips('sickChips'));
 $('medChips').addEventListener('click', onChipClick);
 $('sickChips').addEventListener('click', onChipClick);
 
-/* Kolejność zakładek. Klucze (`today`, `history`, `meds`, `sick`) są
+/* Kolejność zakładek. Klucze (`today`, `meds`, `sick`) są
    CELOWO niezmienne — to one siedzą w zapisanych ustawieniach na
    telefonach. Zmiana nazwy widocznej na pasku albo przestawienie
    kolejności nie może ruszyć tych kluczy, bo ktoś, kto ukrył kartę,
    straciłby swoje ustawienie albo ukryłaby mu się inna zakładka. */
-const VIEWS = ['today', 'history', 'meds', 'sick'];
+const VIEWS = ['today', 'meds', 'sick'];
 
 // ---------- ustawienia urządzenia ----------
 
@@ -2135,7 +2198,6 @@ const VIEWS = ['today', 'history', 'meds', 'sick'];
 const UI_KEY = 'sen.ui';
 const TAB_LABELS = {
   today: 'Sen',
-  history: 'Historia Snu',
   meds: 'Leki',
   sick: 'Przebieg Choroby',
 };

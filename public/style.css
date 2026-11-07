@@ -772,10 +772,31 @@ body.sleeping .toggle { background: var(--awake); }
 .empty { padding: 18px; text-align: center; font-size: 14px; color: var(--muted); }
 
 .days li { display: block; }
-.day-head { display: flex; justify-content: space-between; align-items: baseline; }
+
+/* Caly naglowek dnia jest celem dotyku, nie sama nazwa — w nocy nikt nie
+   trafia palcem w dwa slowa tekstu. Stad <button> na pelna szerokosc. */
+.day-head {
+  display: flex;
+  width: 100%;
+  padding: 0;
+  gap: 10px;
+  justify-content: space-between;
+  align-items: baseline;
+  text-align: left;
+}
 .day-name { font-size: 15px; font-weight: 600; }
-.day-total { font-size: 15px; font-variant-numeric: tabular-nums; color: var(--sleep); }
+.day-total { margin-left: auto; font-size: 15px; font-variant-numeric: tabular-nums; color: var(--sleep); }
+.day-caret { width: 10px; font-size: 11px; color: var(--muted); text-align: center; }
 .day-sub { margin-top: 2px; font-size: 13px; color: var(--muted); }
+
+/* Wpisy rozwinietego dnia siedza w karcie dnia, wiec maja jasniejsze tlo —
+   dwie identyczne karty jedna w drugiej nie czytaja sie jako hierarchia. */
+.day-entries { margin-top: 10px; }
+.day-entries li { padding: 11px 12px; margin-bottom: 6px; background: var(--bg-soft); }
+.day-entries li:last-child { margin-bottom: 0; }
+.day-entries li:active { background: var(--line); }
+.day-entries .empty { background: none; }
+.day.open .ghost { margin-top: 8px; }
 
 .bar { position: relative; height: 6px; margin-top: 9px; border-radius: 3px; overflow: hidden; background: var(--bg-soft); }
 .bar i { position: absolute; top: 0; height: 100%; min-width: 1px; background: var(--sleep); }
