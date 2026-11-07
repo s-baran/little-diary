@@ -736,6 +736,21 @@ function renderTempChart(readings) {
     liczPomiary(readings.length) + ' · ' + fmtShortDate(t0) + ' – ' + fmtShortDate(t1);
 }
 
+// Etykieta mówi, co zrobi stuknięcie, a nie w jakim stanie jest filtr.
+function syncMedsFilterBtn() {
+  const b = $('medsFilterBtn');
+  if (!b) return;
+  b.textContent = ui.hideMeds ? 'Pokaż leki' : 'Ukryj leki';
+  b.setAttribute('aria-pressed', ui.hideMeds ? 'true' : 'false');
+  b.classList.toggle('off', ui.hideMeds);
+}
+
+function toggleMedsFilter() {
+  ui.hideMeds = !ui.hideMeds;
+  saveUi();
+  renderSick();
+}
+
 function renderSick() {
   buildSymptomGrid();
   const now = Date.now();
@@ -781,19 +796,26 @@ function renderSick() {
     ...allMeds().map((m) => ({ at: m.given, sort: m.given, type: 'med', obj: m })),
   ].sort((a, b) => b.sort - a.sort);
 
+  // Ukrywanie leków to wyłącznie filtr tej listy. Epizod choroby i
+  // podsumowanie dla lekarza dalej liczą się ze wszystkich wpisów.
+  syncMedsFilterBtn();
+  const widoczne = ui.hideMeds ? items.filter((it) => it.type !== 'med') : items;
+
   const list = $('sickList');
   list.textContent = '';
 
-  if (!items.length) {
+  if (!widoczne.length) {
     const li = document.createElement('li');
     li.className = 'empty';
-    li.textContent = 'Nic jeszcze nie zapisano. Stuknij objaw powyżej.';
+    li.textContent = items.length
+      ? 'Leki są ukryte, a innych wpisów nie ma. Stuknij „Pokaż leki”.'
+      : 'Nic jeszcze nie zapisano. Stuknij objaw powyżej.';
     list.append(li);
     return;
   }
 
   let lastDay = null;
-  for (const it of items) {
+  for (const it of widoczne) {
     const day = startOfDay(it.at);
     if (day !== lastDay) {
       lastDay = day;
@@ -2055,6 +2077,7 @@ $('sickList').addEventListener('click', (ev) => {
   else openMedSheet(li.dataset.medId);
 });
 
+$('medsFilterBtn').addEventListener('click', toggleMedsFilter);
 $('doctorBtn').addEventListener('click', openDoctor);
 $('doctorClose').addEventListener('click', closeDoctor);
 $('doctorCopy').addEventListener('click', copyDoctor);
@@ -2117,18 +2140,20 @@ const TAB_LABELS = {
   sick: 'Przebieg Choroby',
 };
 
-let ui = { hiddenTabs: [], child: null };
+let ui = { hiddenTabs: [], child: null, hideMeds: false };
 
 function loadUi() {
   // Zawsze startujemy od stanu domyślnego. Bez tego ponowne wywołanie
   // przy pustej pamięci zostawiało poprzednio wczytane ukrycia.
-  ui = { hiddenTabs: [], child: null };
+  ui = { hiddenTabs: [], child: null, hideMeds: false };
   try {
     const raw = localStorage.getItem(UI_KEY);
     if (raw) {
       const parsed = JSON.parse(raw);
       // Wybrana osoba też jest ustawieniem urządzenia, nie synchronizujemy jej.
       if (typeof parsed.child === 'string' && parsed.child) ui.child = parsed.child;
+      // Ukrycie leków na osi czasu to też ustawienie urządzenia.
+      ui.hideMeds = parsed.hideMeds === true;
       const hidden = Array.isArray(parsed.hiddenTabs) ? parsed.hiddenTabs.filter((v) => VIEWS.includes(v)) : [];
       // Nigdy nie chowamy wszystkiego — apka bez żadnej karty jest martwa.
       ui.hiddenTabs = hidden.length >= VIEWS.length ? [] : hidden;

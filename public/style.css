@@ -508,7 +508,12 @@ body.sleeping .toggle { background: var(--awake); }
 }
 
 .chart-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
-.chart-head .section-title { margin: 12px 0 4px; }
+.chart-head .section-title { margin: 12px 0 4px; min-width: 0; }
+
+/* Dwa przyciski trzymamy razem po prawej. Na 320 px tytuł i tak nie zmieści
+   się w jednym rzędzie z nimi, więc pozwalamy im zawinąć się pod spód
+   zamiast rozpychać stronę w poziomie. */
+.head-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
 .chart-range { font-size: 11px; color: var(--muted); }
 
 .tempchart { display: block; width: 100%; height: auto; overflow: visible; }
@@ -530,6 +535,14 @@ body.sleeping .toggle { background: var(--awake); }
 }
 
 .link-btn:active { background: var(--bg-soft); }
+
+/* Wciśnięty filtr: wyraźnie inny niż zwykły przycisk, żeby było widać,
+   że oś czasu jest niepełna. */
+.link-btn.off {
+  color: var(--muted);
+  background: var(--bg-soft);
+  border-style: dashed;
+}
 
 /* Ten arkusz zajmuje cały ekran — w gabinecie pokazuje się telefon,
    więc liczy się każdy wiersz, a nie estetyka wysuwanej szuflady. */
