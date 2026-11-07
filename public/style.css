@@ -531,17 +531,29 @@ body.sleeping .toggle { background: var(--awake); }
 
 /* ---------- podsumowanie dla lekarza ---------- */
 
+/* Domyślnie neutralny — to przełączniki widoku, nie akcje główne. */
 .link-btn {
   flex: 0 0 auto;
   padding: 4px 10px;
   font-size: 13px;
   font-weight: 600;
-  color: var(--sleep);
+  color: var(--muted);
   border: 1px solid var(--line);
   border-radius: 8px;
 }
 
 .link-btn:active { background: var(--bg-soft); }
+
+/* „Dla lekarza” otwiera osobny ekran, a filtr tylko przestawia listę
+   i zostawia cię na miejscu. Dwa różne rodzaje akcji nie mogą wyglądać
+   identycznie, więc ta jedna dostaje akcent apki. */
+.link-btn.accent {
+  color: var(--sleep);
+  border-color: rgba(122, 162, 247, .45);
+  background: rgba(122, 162, 247, .1);
+}
+
+.link-btn.accent:active { background: rgba(122, 162, 247, .22); }
 
 /* Wciśnięty filtr: wyraźnie inny niż zwykły przycisk, żeby było widać,
    że oś czasu jest niepełna. */
