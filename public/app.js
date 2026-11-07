@@ -1922,16 +1922,20 @@ function stepTab(dir) {
   window.scrollTo(0, 0);
 }
 
-$('app').addEventListener('touchstart', (ev) => {
+/* Nasłuch na całym dokumencie, nie na <main>: <main> kończy się razem
+   z treścią, więc na karcie z jednym wpisem puste tło pod nim nie łapało
+   gestu. Ekran logowania i otwarte panele odpadają osobno. */
+document.addEventListener('touchstart', (ev) => {
   swipe = null;
   if (ev.touches.length !== 1) return;
+  if ($('app').classList.contains('hidden')) return;
   const t = ev.touches[0];
   if (t.clientX < SWIPE_EDGE || t.clientX > window.innerWidth - SWIPE_EDGE) return;
   if (ev.target.closest('input, select, textarea, .sheet, .tabs')) return;
   swipe = { x: t.clientX, y: t.clientY, at: Date.now() };
 }, { passive: true });
 
-$('app').addEventListener('touchend', (ev) => {
+document.addEventListener('touchend', (ev) => {
   if (!swipe) return;
   const t = ev.changedTouches[0];
   const dx = t.clientX - swipe.x;
@@ -1943,7 +1947,7 @@ $('app').addEventListener('touchend', (ev) => {
   stepTab(dx < 0 ? 1 : -1);
 }, { passive: true });
 
-$('app').addEventListener('touchcancel', () => { swipe = null; }, { passive: true });
+document.addEventListener('touchcancel', () => { swipe = null; }, { passive: true });
 
 document.querySelector('.tabs').addEventListener('click', (ev) => {
   const b = ev.target.closest('[data-view]');
