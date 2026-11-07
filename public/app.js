@@ -1842,13 +1842,14 @@ function stepKid(dir) {
   const i = kids.findIndex((k) => k.id === curChildId());
   const next = kids[((i < 0 ? 0 : i) + dir + kids.length) % kids.length];
   selectKid(next.id);
-  showToast(next.name || 'Bez imienia');
+  // Bez dymka — imię nowej osoby i tak wjeżdża do nagłówka, więc
+  // powiadomienie tylko powtarzałoby to, co widać, i zasłaniało ekran.
   return true;
 }
 
 // ---------- znikający dymek ----------
 
-const TOAST_UNDO_MS = 7000;   // tyle trwa okno na „Cofnij”
+const TOAST_UNDO_MS = 5000;   // tyle trwa okno na „Cofnij”
 const TOAST_INFO_MS = 3000;   // zwykłe powiadomienie bez akcji
 
 let toastTimer = null;
