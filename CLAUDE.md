@@ -25,6 +25,7 @@ Lokalny Node jest za stary na `node:sqlite`, więc apkę uruchamiamy w Dockerze.
 docker build -t sen:local . && docker run -d --name sen-local -p 8080:8080 -e APP_PASSWORD=test -e APP_SECRET=abc -v "<katalog-tymczasowy>:/data" sen:local
 ```
 
+- **Zawsze port 8080 i kontener `sen-local`.** Nie zakładaj nowych portów ani równoległych instancji — pracujemy nad jedną rzeczą naraz i równoległe kontenery robią tylko bałagan. Jeśli `sen-local` już chodzi, zatrzymaj go (`docker rm -f sen-local`) i postaw na nowo.
 - Cookie ma flagę `Secure`, więc `curl` po http go nie odeśle. Przekaż token ręcznie: `-H "Cookie: sen_auth=..."`.
 - `curl` z Git Bash psuje polskie znaki w `-d`. Teksty z polskimi znakami testuj przez przeglądarkę albo `fetch` w konsoli strony.
 - Gesty dotykowe testuj w przeglądarce z widokiem mobile, wysyłając syntetyczne `TouchEvent`.
