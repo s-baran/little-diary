@@ -36,4 +36,6 @@ Na serwerze nie ma gita: pliki są kopiowane przez `scp` do katalogu z README. H
 1. Porównaj `sha1sum` plików na serwerze z ostatnim wdrożonym commitem, żeby niczego nie nadpisać w ciemno.
 2. Zrób kopię bazy w katalogu `data/` (w kontenerze nie ma `sqlite3`):
    `docker exec sen node -e "...new DatabaseSync('/data/sen.db').exec(\"VACUUM INTO '/data/kopia-przed-<opis>-<RRRRMMDD-GGMMSS>.db'\")"`
+   Zostawiamy **3 najnowsze kopie**, starsze kasuj bez pytania:
+   `cd data && ls -t kopia-przed-*.db | tail -n +4 | xargs -r rm -v`
 3. Skopiuj zmienione pliki i uruchom `docker compose up -d --build`. Potem sprawdź `docker logs`, status `healthy` i czy https://example.com/sen/ serwuje nowy kod.
