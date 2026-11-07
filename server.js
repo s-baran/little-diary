@@ -86,6 +86,55 @@ db.exec(`
   );
 `);
 
+// ---------- osoby (dzieci) ----------
+
+// Identyfikator osoby jest czescia API od poczatku (patrz `suggestions`),
+// wiec trzyma sie tej samej konwencji: `main` to pierwsza osoba i
+// zarazem wartosc domyslna dla wierszy sprzed tej zmiany.
+const DEFAULT_CHILD = 'main';
+const CHILD_RE = /^[a-z0-9_-]{1,32}$/;
+const readChild = (v) => (v == null || v === '' ? DEFAULT_CHILD : CHILD_RE.test(v) ? v : null);
+
+// `gen` to dopelniacz imienia ("Pawla") - liczy go klient i pozwala
+// poprawic recznie, serwer tylko przechowuje tekst.
+db.exec(`
+  CREATE TABLE IF NOT EXISTS children (
+    id      TEXT PRIMARY KEY,
+    name    TEXT NOT NULL DEFAULT '',
+    gen     TEXT NOT NULL DEFAULT '',
+    pos     INTEGER NOT NULL DEFAULT 0,
+    deleted INTEGER NOT NULL DEFAULT 0,
+    rev     INTEGER NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_children_rev ON children(rev);
+`);
+
+/* Dolozenie klucza osoby do istniejacych tabel. Kolumna ma wartosc
+   domyslna, wiec wszystkie dotychczasowe wpisy same trafiaja do
+   pierwszej osoby - zadnej recznej migracji ani przestoju. */
+function ensureChildColumn(table) {
+  const cols = db.prepare('PRAGMA table_info(' + table + ')').all();
+  if (cols.some((c) => c.name === 'child')) return false;
+  db.exec("ALTER TABLE " + table + " ADD COLUMN child TEXT NOT NULL DEFAULT '" + DEFAULT_CHILD + "'");
+  return true;
+}
+
+for (const t of ['events', 'meds', 'symptoms']) {
+  if (!ensureChildColumn(t)) continue;
+  // Na swiezej bazie tabela jest pusta - wtedy nie ma o czym pisac.
+  const n = Number(db.prepare('SELECT COUNT(*) AS c FROM ' + t).get().c);
+  if (n) console.log('osoby: tabela ' + t + ' dostala kolumne child, ' + n + ' wierszy przypisano do "' + DEFAULT_CHILD + '"');
+}
+
+/* Apka bez ani jednej osoby jest martwa, a po aktualizacji nikt nie moze
+   zobaczyc pustego ekranu - pierwsza osoba powstaje wiec sama, z pustym
+   imieniem do uzupelnienia w interfejsie. */
+if (!Number(db.prepare('SELECT COUNT(*) AS c FROM children').get().c)) {
+  db.prepare("INSERT INTO children (id, name, gen, pos, deleted, rev) VALUES (?, '', '', 0, 0, 1)")
+    .run(DEFAULT_CHILD);
+  console.log('osoby: zalozono pierwsza osobe "' + DEFAULT_CHILD + '" (imie do uzupelnienia)');
+}
+
 const headRev = () =>
   Number(db.prepare('SELECT COALESCE(MAX(rev), 0) AS m FROM events').get().m);
 
@@ -94,6 +143,38 @@ const medsHeadRev = () =>
 
 const sympHeadRev = () =>
   Number(db.prepare('SELECT COALESCE(MAX(rev), 0) AS m FROM symptoms').get().m);
+
+const kidsHeadRev = () =>
+  Number(db.prepare('SELECT COALESCE(MAX(rev), 0) AS m FROM children').get().m);
+
+function validateChild(c) {
+  if (!c || typeof c !== 'object') return 'brak obiektu';
+  if (typeof c.id !== 'string' || !CHILD_RE.test(c.id)) return 'zly id';
+  if (typeof c.name !== 'string' || c.name.length > 40) return 'zle imie';
+  if (c.gen != null && (typeof c.gen !== 'string' || c.gen.length > 40)) return 'zla odmiana';
+  if (c.pos != null && !Number.isFinite(c.pos)) return 'zla pozycja';
+  return null;
+}
+
+const selectKidsSince = db.prepare(
+  'SELECT id, name, gen, pos, deleted, rev FROM children WHERE rev > ? ORDER BY rev'
+);
+const upsertKid = db.prepare(`
+  INSERT INTO children (id, name, gen, pos, deleted, rev)
+  VALUES (?, ?, ?, ?, ?, ?)
+  ON CONFLICT(id) DO UPDATE SET
+    name = excluded.name, gen = excluded.gen, pos = excluded.pos,
+    deleted = excluded.deleted, rev = excluded.rev
+`);
+
+const toKidWire = (r) => ({
+  id: r.id,
+  name: r.name || '',
+  gen: r.gen || '',
+  pos: r.pos,
+  deleted: !!r.deleted,
+  rev: r.rev,
+});
 
 // ---------- auth ----------
 
@@ -214,18 +295,20 @@ function validateEvent(e) {
   if (e.finish != null && e.finish - e.start > MAX_SPAN) return 'zdarzenie dluzsze niz 36h';
   if (!TYPES.has(e.type)) return 'zly typ';
   if (e.note != null && (typeof e.note !== 'string' || e.note.length > 500)) return 'zla notatka';
+  if (!readChild(e.child)) return 'zle dziecko';
   return null;
 }
 
 const selectSince = db.prepare(
-  'SELECT id, start, finish, type, note, deleted, rev FROM events WHERE rev > ? ORDER BY rev'
+  'SELECT id, start, finish, type, note, child, deleted, rev FROM events WHERE rev > ? ORDER BY rev'
 );
 const upsert = db.prepare(`
-  INSERT INTO events (id, start, finish, type, note, deleted, rev)
-  VALUES (?, ?, ?, ?, ?, ?, ?)
+  INSERT INTO events (id, start, finish, type, note, child, deleted, rev)
+  VALUES (?, ?, ?, ?, ?, ?, ?, ?)
   ON CONFLICT(id) DO UPDATE SET
     start = excluded.start, finish = excluded.finish, type = excluded.type,
-    note = excluded.note, deleted = excluded.deleted, rev = excluded.rev
+    note = excluded.note, child = excluded.child,
+    deleted = excluded.deleted, rev = excluded.rev
 `);
 
 const toWire = (r) => ({
@@ -234,6 +317,7 @@ const toWire = (r) => ({
   finish: r.finish,
   type: r.type,
   note: r.note || '',
+  child: r.child || DEFAULT_CHILD,
   deleted: !!r.deleted,
   rev: r.rev,
 });
@@ -253,18 +337,19 @@ function validateMed(m) {
   if (!MED_KINDS.has(m.kind)) return 'zly rodzaj leku';
   if (m.kind === 'other' && (typeof m.name !== 'string' || !m.name.trim())) return 'brak nazwy leku';
   if (m.name != null && (typeof m.name !== 'string' || m.name.length > 80)) return 'zla nazwa leku';
+  if (!readChild(m.child)) return 'zle dziecko';
   return null;
 }
 
 const selectMedsSince = db.prepare(
-  'SELECT id, given, kind, name, deleted, rev FROM meds WHERE rev > ? ORDER BY rev'
+  'SELECT id, given, kind, name, child, deleted, rev FROM meds WHERE rev > ? ORDER BY rev'
 );
 const upsertMed = db.prepare(`
-  INSERT INTO meds (id, given, kind, name, deleted, rev)
-  VALUES (?, ?, ?, ?, ?, ?)
+  INSERT INTO meds (id, given, kind, name, child, deleted, rev)
+  VALUES (?, ?, ?, ?, ?, ?, ?)
   ON CONFLICT(id) DO UPDATE SET
     given = excluded.given, kind = excluded.kind, name = excluded.name,
-    deleted = excluded.deleted, rev = excluded.rev
+    child = excluded.child, deleted = excluded.deleted, rev = excluded.rev
 `);
 
 const toMedWire = (r) => ({
@@ -272,6 +357,7 @@ const toMedWire = (r) => ({
   given: r.given,
   kind: r.kind,
   name: r.name || '',
+  child: r.child || DEFAULT_CHILD,
   deleted: !!r.deleted,
   rev: r.rev,
 });
@@ -302,18 +388,19 @@ function validateSymptom(s) {
   }
   if (s.value != null && !Number.isFinite(s.value)) return 'zla wartosc';
   if (s.note != null && (typeof s.note !== 'string' || s.note.length > 500)) return 'zla notatka';
+  if (!readChild(s.child)) return 'zle dziecko';
   return null;
 }
 
 const selectSympSince = db.prepare(
-  'SELECT id, at, kind, name, value, note, deleted, rev FROM symptoms WHERE rev > ? ORDER BY rev'
+  'SELECT id, at, kind, name, value, note, child, deleted, rev FROM symptoms WHERE rev > ? ORDER BY rev'
 );
 const upsertSymp = db.prepare(`
-  INSERT INTO symptoms (id, at, kind, name, value, note, deleted, rev)
-  VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+  INSERT INTO symptoms (id, at, kind, name, value, note, child, deleted, rev)
+  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
   ON CONFLICT(id) DO UPDATE SET
     at = excluded.at, kind = excluded.kind, name = excluded.name,
-    value = excluded.value, note = excluded.note,
+    value = excluded.value, note = excluded.note, child = excluded.child,
     deleted = excluded.deleted, rev = excluded.rev
 `);
 
@@ -324,23 +411,20 @@ const toSympWire = (r) => ({
   name: r.name || '',
   value: r.value == null ? null : r.value,
   note: r.note || '',
+  child: r.child || DEFAULT_CHILD,
   deleted: !!r.deleted,
   rev: r.rev,
 });
 
 // ---------- podpowiedzi ----------
 
-// Na razie jest jedno dziecko. Identyfikator jest juz w API i w kluczu
-// tabeli, wiec dodanie drugiego nie wymaga migracji podpowiedzi.
-const DEFAULT_CHILD = 'main';
-const CHILD_RE = /^[a-z0-9_-]{1,32}$/;
+// DEFAULT_CHILD / CHILD_RE / readChild siedza wyzej, w sekcji "osoby" -
+// korzystaja z nich takze tabele snu, lekow i objawow.
 const SUGGESTION_FIELDS = new Set(['med', 'symptom']);
 const SUGGESTION_LIMIT = 50;
 
 // toLocaleLowerCase, a nie lower() z SQLite - ten drugi nie zna polskich liter.
 const suggestionKey = (name) => String(name).trim().toLocaleLowerCase('pl-PL');
-
-const readChild = (v) => (v == null || v === '' ? DEFAULT_CHILD : CHILD_RE.test(v) ? v : null);
 
 const addSuggestion = db.prepare(`
   INSERT INTO suggestions (child, field, key, name, uses, last_used, deleted)
@@ -501,7 +585,9 @@ const server = http.createServer(async (req, res) => {
       const medsChanges = Array.isArray(body.medsChanges) ? body.medsChanges : [];
       const sympSince = Number.isFinite(body.sympSince) ? body.sympSince : 0;
       const sympChanges = Array.isArray(body.sympChanges) ? body.sympChanges : [];
-      if (changes.length + medsChanges.length + sympChanges.length > 500) {
+      const kidsSince = Number.isFinite(body.kidsSince) ? body.kidsSince : 0;
+      const kidsChanges = Array.isArray(body.kidsChanges) ? body.kidsChanges : [];
+      if (changes.length + medsChanges.length + sympChanges.length + kidsChanges.length > 500) {
         return json(res, 400, { error: 'za duzo zmian' });
       }
 
@@ -517,11 +603,15 @@ const server = http.createServer(async (req, res) => {
         const bad = validateSymptom(s);
         if (bad) return json(res, 400, { error: 'odrzucony objaw: ' + bad });
       }
+      for (const c of kidsChanges) {
+        const bad = validateChild(c);
+        if (bad) return json(res, 400, { error: 'odrzucona osoba: ' + bad });
+      }
 
       // Sen i leki ida w JEDNEJ transakcji - albo zapisuje sie wszystko,
       // albo nic. Inaczej blad w polowie zostawilby telefon w stanie,
       // w ktorym czesc kolejki uznano za wyslana.
-      if (changes.length || medsChanges.length || sympChanges.length) {
+      if (changes.length || medsChanges.length || sympChanges.length || kidsChanges.length) {
         db.exec('BEGIN IMMEDIATE');
         try {
           let rev = headRev();
@@ -533,6 +623,7 @@ const server = http.createServer(async (req, res) => {
               e.finish == null ? null : Math.round(e.finish),
               e.type,
               e.note ? String(e.note).slice(0, 500) : null,
+              readChild(e.child),
               e.deleted ? 1 : 0,
               rev
             );
@@ -545,6 +636,7 @@ const server = http.createServer(async (req, res) => {
               Math.round(m.given),
               m.kind,
               m.name ? String(m.name).trim().slice(0, 80) : null,
+              readChild(m.child),
               m.deleted ? 1 : 0,
               mrev
             );
@@ -559,8 +651,21 @@ const server = http.createServer(async (req, res) => {
               s.name ? String(s.name).trim().slice(0, 80) : null,
               s.value == null ? null : Number(s.value),
               s.note ? String(s.note).trim().slice(0, 500) : null,
+              readChild(s.child),
               s.deleted ? 1 : 0,
               srev
+            );
+          }
+          let krev = kidsHeadRev();
+          for (const c of kidsChanges) {
+            krev += 1;
+            upsertKid.run(
+              c.id,
+              String(c.name).trim().slice(0, 40),
+              c.gen ? String(c.gen).trim().slice(0, 40) : '',
+              Number.isFinite(c.pos) ? Math.round(c.pos) : 0,
+              c.deleted ? 1 : 0,
+              krev
             );
           }
           db.exec('COMMIT');
@@ -571,14 +676,20 @@ const server = http.createServer(async (req, res) => {
         }
       }
 
+      // Odsylamy wpisy WSZYSTKICH osob, a filtruje je klient. Liczniki
+      // `rev` sa wspolne dla tabeli, wiec osobny kursor na kazda osobe
+      // znaczylby przepisanie synchronizacji; przy kilkudziesieciu
+      // wpisach na osobe nie ma czego oszczedzac.
       return json(res, 200, {
         rev: headRev(),
         medsRev: medsHeadRev(),
         sympRev: sympHeadRev(),
+        kidsRev: kidsHeadRev(),
         now: Date.now(),
         events: selectSince.all(since).map(toWire),
         meds: selectMedsSince.all(medsSince).map(toMedWire),
         symptoms: selectSympSince.all(sympSince).map(toSympWire),
+        kids: selectKidsSince.all(kidsSince).map(toKidWire),
       });
     }
 

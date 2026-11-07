@@ -27,9 +27,9 @@ przeglądarka (PWA)  ──HTTPS──>  nginx  ──>  kontener sen  ──>  
 Dwie tabele, bo to dwa różne kształty zdarzenia — sen jest przedziałem, lek punktem w czasie:
 
 ```
-events  (id TEXT PK, start INTEGER, finish INTEGER NULL, type TEXT, note TEXT, deleted INTEGER, rev INTEGER)
-meds    (id TEXT PK, given INTEGER, kind TEXT, name TEXT, deleted INTEGER, rev INTEGER)
-symptoms(id TEXT PK, at INTEGER, kind TEXT, name TEXT, value REAL NULL, note TEXT, deleted INTEGER, rev INTEGER)
+events  (id TEXT PK, start INTEGER, finish INTEGER NULL, type TEXT, note TEXT, child TEXT, deleted INTEGER, rev INTEGER)
+meds    (id TEXT PK, given INTEGER, kind TEXT, name TEXT, child TEXT, deleted INTEGER, rev INTEGER)
+symptoms(id TEXT PK, at INTEGER, kind TEXT, name TEXT, value REAL NULL, note TEXT, child TEXT, deleted INTEGER, rev INTEGER)
 ```
 
 `finish IS NULL` oznacza sen trwający teraz. `type` to `night` albo `nap`. Usuwanie jest miękkie (`deleted`), bo inaczej skasowany wpis wracałby przy synchronizacji z drugiego telefonu.
@@ -37,6 +37,22 @@ symptoms(id TEXT PK, at INTEGER, kind TEXT, name TEXT, value REAL NULL, note TEX
 W lekach **nazwa jest źródłem prawdy, a `kind` z niej wynika** (`kindFromName`). Dzięki temu przemianowanie wpisu z „Paracetamol" na „Nurofen" samo przestawia go na `other`, bez osobnego przełącznika w formularzu. `kind` służy tylko do szybkich przycisków i kolorów na liście.
 
 W objawach `value` jest wypełnione **tylko dla gorączki** (stopnie C) — reszta to samo „było o tej godzinie”. Oś czasu w zakładce Choroba łączy objawy z lekami, bo w gabinecie liczy się ciąg „39,2 → paracetamol → 38,1”, a nie dwie osobne listy.
+
+### Osoby
+
+Każdy wpis należy do jednej osoby — kolumna `child` z wartością domyślną `main`.
+
+```
+children(id TEXT PK, name TEXT, gen TEXT, pos INTEGER, deleted INTEGER, rev INTEGER)
+```
+
+`gen` to **dopełniacz** imienia, bo w nagłówku stoi „Dzienniczek Pawła”, a to brzmi jak zdanie, nie jak etykieta. Liczy go klient (`genitive()` w `app.js`) z lokalnych reguł — imienia dziecka nie wysyłamy do żadnego zewnętrznego serwisu. Reguły obsługują spółgłoskę (`Piotr → Piotra`), ruchome „e” (`Paweł → Pawła`, `Marek → Marka`), `-a → -y` (`Anna → Anny`), miękkie `-i` (`Ola → Oli`, `Kasia → Kasi`), `-ia → -ii` (`Maria → Marii`) i odmianę przymiotnikową (`Jerzy → Jerzego`). Trafiają w zdecydowaną większość polskich imion, ale **nie we wszystkie** — dlatego wynik jest zwykłym, edytowalnym polem w formularzu. Dopełniacz wpisany ręcznie przestaje iść za imieniem; wyliczony dalej się przelicza.
+
+Lista osób synchronizuje się jak każda inna tabela. **Wybrana osoba już nie** — to ustawienie urządzenia w `sen.ui`, obok ukrytych kart, żeby każde z rodziców mogło patrzeć na inne dziecko. Usunięcie osoby jest miękkie i nie rusza jej wpisów; ostatniej osoby nie da się usunąć.
+
+Serwer odsyła wpisy **wszystkich** osób, a filtruje je klient (`allEvents()`, `allMeds()`, `allSymptoms()`). Liczniki `rev` są wspólne dla tabeli, więc osobny kursor na osobę znaczyłby przepisanie synchronizacji — przy kilkudziesięciu wpisach na osobę nie ma czego oszczędzać.
+
+Na istniejącej bazie kolumna `child` dochodzi przez `ALTER TABLE` z wartością domyślną, a pierwsza osoba (`main`, imię do uzupełnienia w apce) powstaje sama przy starcie. Żadnej ręcznej migracji.
 
 ### Podpowiedzi nazw
 
@@ -46,7 +62,7 @@ Nazwy wpisane ręcznie w „Inne…” (leki i objawy) trafiają do tabeli `sugg
 suggestions(child TEXT, field TEXT, key TEXT, name TEXT, uses INTEGER, last_used INTEGER, deleted INTEGER)  PK(child, field, key)
 ```
 
-`child` jest w kluczu od początku (na razie zawsze `main`), żeby drugie dziecko miało własną listę bez migracji. `key` to nazwa po `trim` i małych literach, więc „Nurofen” i „nurofen ” to jeden wpis. Przy założeniu tabeli serwer **jednorazowo** importuje nazwy z istniejącej historii. Nie robi tego przy każdym starcie, bo usunięta literówka by wracała.
+`child` jest w kluczu od początku, więc każda osoba ma własną listę i podpowiedzi jednej nie przechodzą na drugą. `key` to nazwa po `trim` i małych literach, więc „Nurofen” i „nurofen ” to jeden wpis. Przy założeniu tabeli serwer **jednorazowo** importuje nazwy z istniejącej historii. Nie robi tego przy każdym starcie, bo usunięta literówka by wracała.
 
 Każda tabela ma **własny licznik `rev`**, więc dopisywanie kolejnych rodzajów zapisów nie rusza numeracji już istniejących.
 

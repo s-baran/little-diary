@@ -29,7 +29,10 @@
 <main id="app" class="hidden">
 
   <header class="topbar">
-    <span class="brand">Dzienniczek</span>
+    <button id="kidBtn" class="kid-btn" type="button" aria-haspopup="dialog">
+      <span class="brand">Dzienniczek <b id="brandKid"></b></span>
+      <span class="kid-arrows" aria-hidden="true"><i></i><i></i></span>
+    </button>
     <span class="topbar-right">
       <span id="syncDot" class="dot" title="stan synchronizacji"></span>
       <button id="menuBtn" class="menu-btn" type="button" aria-label="Menu">
@@ -197,6 +200,38 @@
     <div class="sheet-actions">
       <button class="danger" id="logoutBtn">Wyloguj</button>
       <button class="primary" id="menuClose">Gotowe</button>
+    </div>
+  </div>
+</div>
+
+<div id="kidSheet" class="sheet hidden">
+  <div class="sheet-box">
+    <h3>Osoby</h3>
+    <p class="hint">Wybór dotyczy tylko tego urządzenia — na drugim telefonie nic się nie zmieni.</p>
+    <div id="kidList"></div>
+    <p class="err" id="kidErr"></p>
+
+    <div id="kidForm" class="hidden">
+      <h4 class="sheet-sub" id="kidFormTitle">Nowa osoba</h4>
+      <label>Imię
+        <input type="text" id="kidNameInput" placeholder="np. Paweł" maxlength="40"
+               autocomplete="off" enterkeyhint="done">
+      </label>
+      <label>Dopełniacz — „Dzienniczek …”
+        <input type="text" id="kidGenInput" placeholder="np. Pawła" maxlength="40"
+               autocomplete="off" enterkeyhint="done">
+      </label>
+      <p class="hint">Dopełniacz podpowiadamy z imienia. Popraw, jeśli nie trafiliśmy.</p>
+      <div class="sheet-actions">
+        <button class="danger hidden" id="kidDelete">Usuń</button>
+        <button class="ghost" id="kidFormCancel">Anuluj</button>
+        <button class="primary" id="kidSave">Zapisz</button>
+      </div>
+    </div>
+
+    <div class="sheet-actions" id="kidMainActions">
+      <button class="ghost" id="kidAdd">+ Dodaj osobę</button>
+      <button class="primary" id="kidClose">Gotowe</button>
     </div>
   </div>
 </div>

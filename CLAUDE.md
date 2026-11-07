@@ -15,7 +15,7 @@ Architektura, model danych i decyzje projektowe są w README.md. Czytaj tylko se
 - Po zmianie: uruchom lokalnie, przetestuj i zrób commit. **Na produkcję wdrażaj dopiero po akceptacji użytkownika.** Pushuj na GitHub tylko na prośbę.
 - Apka tylko zapisuje fakty: żadnych podpowiedzi dawek ani ostrzeżeń medycznych (patrz README).
 - Zmiany schematu tylko addytywne (`CREATE TABLE IF NOT EXISTS`, nowe kolumny z wartością domyślną). Na telefonach są stare dane w `localStorage`, a na serwerze żywa baza.
-- Wszystko, co dotyczy dziecka, ma być gotowe na kilkoro dzieci. Podpowiedzi mają już klucz `child` (na razie `main`), a wpisy snu, leków i objawów jeszcze go nie mają.
+- Apka obsługuje kilkoro dzieci: `events`, `meds`, `symptoms` i `suggestions` mają klucz `child` (pierwsza osoba to `main`), lista osób siedzi w tabeli `children`. Nowe rodzaje zapisów też mają go dostać. Wybrana osoba to ustawienie urządzenia (`sen.ui`), nie synchronizujemy jej.
 
 ## Uruchomienie lokalne
 

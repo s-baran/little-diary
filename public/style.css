@@ -113,7 +113,90 @@ main {
 
 .brand { font-size: 14px; font-weight: 600; letter-spacing: .12em; text-transform: uppercase; color: var(--muted); }
 
-.topbar-right { display: flex; align-items: center; gap: 14px; }
+.topbar-right { display: flex; align-items: center; gap: 14px; flex: 0 0 auto; }
+
+/* ---------- przełącznik osoby w nagłówku ---------- */
+
+/* `min-width: 0` jest tu konieczne: bez niego długie imię rozpycha
+   nagłówek i wypycha kropkę synchronizacji z menu za krawędź ekranu. */
+.kid-btn {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 6px 8px 6px 0;
+  border-radius: 10px;
+  text-align: left;
+}
+
+.kid-btn:active { background: var(--bg-soft); }
+
+/* Imię dostaje mniejszy odstęp między literami niż „DZIENNICZEK” —
+   przy 320 px te dwa słowa muszą zmieścić się w jednej linii. */
+.kid-btn .brand {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.kid-btn .brand b { font-weight: 600; letter-spacing: .04em; color: var(--text); }
+
+/* Dwie strzałki (góra/dół) zbudowane z trójkątów, bez fontu ikon. */
+.kid-arrows {
+  display: flex;
+  flex: 0 0 auto;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.kid-arrows i {
+  width: 0;
+  height: 0;
+  border-left: 4px solid transparent;
+  border-right: 4px solid transparent;
+}
+
+.kid-arrows i:first-child { border-bottom: 5px solid var(--muted); }
+.kid-arrows i:last-child { border-top: 5px solid var(--muted); }
+
+@media (max-width: 360px) {
+  .brand { font-size: 13px; letter-spacing: .06em; }
+  .kid-btn { gap: 6px; }
+  .topbar-right { gap: 10px; }
+}
+
+/* ---------- panel osoby ---------- */
+
+.kid-row { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+
+.kid-row .kid-pick {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 13px 14px;
+  font-size: 16px;
+  text-align: left;
+  color: var(--text);
+  background: var(--bg-card);
+  border: 1px solid transparent;
+  border-radius: 12px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.kid-row.active .kid-pick { border-color: var(--sleep); color: var(--sleep); }
+
+.kid-row .kid-edit {
+  flex: 0 0 auto;
+  padding: 13px 14px;
+  font-size: 14px;
+  color: var(--muted);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+
+.kid-row button:active { background: var(--bg-soft); }
 
 .menu-btn {
   display: flex;

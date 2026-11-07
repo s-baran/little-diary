@@ -23,6 +23,7 @@ let state = {
   rev: 0, events: {}, pending: {},
   medsRev: 0, meds: {}, medsPending: {},
   sympRev: 0, symptoms: {}, sympPending: {},
+  kidsRev: 0, kids: {}, kidsPending: {},
 };
 let editing = null;      // id edytowanego wpisu snu albo null (nowy)
 let editingMed = null;   // id edytowanego leku albo null (nowe podanie)
@@ -47,6 +48,9 @@ function load() {
         sympRev: parsed.sympRev || 0,
         symptoms: parsed.symptoms || {},
         sympPending: parsed.sympPending || {},
+        kidsRev: parsed.kidsRev || 0,
+        kids: parsed.kids || {},
+        kidsPending: parsed.kidsPending || {},
       };
     }
   } catch {
@@ -56,6 +60,100 @@ function load() {
 
 function save() {
   try { localStorage.setItem(KEY, JSON.stringify(state)); } catch {}
+}
+
+// ---------- osoby ----------
+
+/* Wpisy snu, lekow i objawow naleza do jednej osoby. Wybor osoby jest
+   USTAWIENIEM URZADZENIA (klucz `sen.ui`, tak jak ukrywanie kart) - tata
+   moze patrzec na jedno dziecko, mama na drugie. Sama lista osob jest
+   juz synchronizowana jak kazda inna tabela: ma `rev` i miekkie usuwanie.
+
+   Serwer odsyla wpisy wszystkich osob, a filtr siedzi tutaj, w trzech
+   funkcjach `all*()`. Wpisy bez klucza (sprzed tej zmiany, z cache
+   telefonu) nalezia do pierwszej osoby. */
+const FIRST_CHILD = 'main';
+const childOf = (o) => o.child || FIRST_CHILD;
+
+const allKids = () =>
+  Object.values(state.kids)
+    .filter((k) => !k.deleted)
+    .sort((a, b) => (a.pos || 0) - (b.pos || 0) || (a.id < b.id ? -1 : 1));
+
+// Zapisane w `sen.ui` id moze juz nie istniec (osobe usunieto na drugim
+// telefonie) - wtedy spadamy na pierwsza z listy.
+function curChildId() {
+  const kids = allKids();
+  if (!kids.length) return FIRST_CHILD;
+  if (ui.child && kids.some((k) => k.id === ui.child)) return ui.child;
+  return kids[0].id;
+}
+
+const curKid = () => allKids().find((k) => k.id === curChildId()) || null;
+
+const newChildId = () => 'k' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+
+/* ------------------------------------------------------------------
+   Dopelniacz imienia ("Pawel" -> "Pawla") liczymy LOKALNIE. Imie
+   dziecka nie ma po co wychodzic na zewnatrz, wiec zadnego API ani
+   slownika z sieci; w zamian wynik ladnuje w edytowalnym polu
+   formularza, zeby uzytkownik poprawil te imiona, w ktore regula nie
+   trafi. Kolejnosc regul ma znaczenie - od najwezszej do najszerszej.
+   ------------------------------------------------------------------ */
+const PL_VOWELS = 'aąeęioóuy';
+
+function genitiveWord(w) {
+  const l = w.toLocaleLowerCase('pl-PL');
+  if (l.length < 2) return w;
+  // `cut(n, add)`: utnij n znakow z konca i dopisz `add`.
+  const cut = (n, add) => w.slice(0, w.length - n) + add;
+  const before = (n) => l[l.length - n] || '';
+
+  // --- konczace sie na -a (zenskie i czesc meskich: Kuba) ---
+  if (l.endsWith('ia')) {
+    // Miekka spolgloska: Kasia -> Kasi, Zosia -> Zosi, Jadzia -> Jadzi.
+    // Przy -nia tylko krotkie zdrobnienia (Ania -> Ani), bo dluzsze
+    // imiona ida inaczej: Melania -> Melanii, Stefania -> Stefanii.
+    if (/(?:dz|[szc])ia$/.test(l)) return cut(2, 'i');
+    if (l.endsWith('nia') && l.length <= 5) return cut(2, 'i');
+    return cut(1, 'i');                                  // Maria -> Marii
+  }
+  // Po samogloscie: Maja -> Mai. Po spolgloscie: Alicja -> Alicji.
+  if (l.endsWith('ja')) return cut(2, PL_VOWELS.includes(before(3)) ? 'i' : 'ji');
+  if (l.endsWith('ka') || l.endsWith('ga')) return cut(1, 'i');   // Agnieszka -> Agnieszki
+  if (l.endsWith('la')) return cut(1, 'i');                       // Ola -> Oli
+  if (l.endsWith('ea')) return cut(1, 'i');                       // Lea -> Lei
+  if (l.endsWith('a')) return cut(1, 'y');                        // Anna -> Anny
+
+  // --- odmiana przymiotnikowa ---
+  if (l.endsWith('y')) return cut(1, 'ego');                      // Jerzy -> Jerzego
+  if (l.endsWith('i')) return cut(0, 'ego');                      // Antoni -> Antoniego
+
+  // --- ruchome "e" ---
+  if (l.endsWith('ek')) return cut(2, 'ka');                      // Marek -> Marka
+  if (l.endsWith('eł')) return cut(2, 'ła');                      // Paweł -> Pawła
+  if (l.endsWith('er')) return cut(2, 'ra');                      // Aleksander -> Aleksandra
+
+  if (l.endsWith('o')) return cut(1, 'a');                        // Mieszko -> Mieszka
+  // Pozostale samogloski (-e, -u, -ą...) to imiona obce; nie zgadujemy.
+  if (PL_VOWELS.includes(before(1))) return w;
+
+  return w + 'a';                                                 // Piotr -> Piotra
+}
+
+// Imiona dwuczlonowe i z lacznikiem odmieniamy czlon po czlonie:
+// "Anna Maria" -> "Anny Marii".
+const genitive = (raw) =>
+  String(raw == null ? '' : raw).trim()
+    .split(/(\s+|-)/)
+    .map((part) => (/^(\s+|-|)$/.test(part) ? part : genitiveWord(part)))
+    .join('');
+
+function commitKid(k) {
+  state.kids[k.id] = k;
+  state.kidsPending[k.id] = k;
+  save();
+  sync();
 }
 
 // ---------- narzędzia czasu ----------
@@ -99,7 +197,7 @@ const fromLocalInput = (v) => (v ? new Date(v).getTime() : null);
 
 const allEvents = () =>
   Object.values(state.events)
-    .filter((e) => !e.deleted)
+    .filter((e) => !e.deleted && childOf(e) === curChildId())
     .sort((a, b) => a.start - b.start);
 
 const currentSleep = () => allEvents().find((e) => e.finish == null) || null;
@@ -132,7 +230,12 @@ function autoType(ts) {
   return h >= 18 || h < 5 ? 'night' : 'nap';
 }
 
+/* Nowy wpis dostaje biezaca osobe; wpis juz istniejacy zostaje przy
+   swojej, zeby edycja nie przenosila go miedzy dziecmi. */
+const stampChild = (o) => (o.child ? o : { ...o, child: curChildId() });
+
 function commit(ev) {
+  ev = stampChild(ev);
   state.events[ev.id] = ev;
   state.pending[ev.id] = ev;
   save();
@@ -218,7 +321,7 @@ function kindFromName(name) {
 
 const allMeds = () =>
   Object.values(state.meds)
-    .filter((m) => !m.deleted)
+    .filter((m) => !m.deleted && childOf(m) === curChildId())
     .sort((a, b) => a.given - b.given);
 
 const lastMed = () => {
@@ -240,6 +343,7 @@ const medKey = (m) =>
   m.kind === 'other' ? 'other:' + String(m.name || '').trim().toLowerCase() : m.kind;
 
 function commitMed(m) {
+  m = stampChild(m);
   state.meds[m.id] = m;
   state.medsPending[m.id] = m;
   save();
@@ -273,7 +377,7 @@ const SYMPTOM_LABEL = Object.fromEntries(SYMPTOM_PRESETS);
 
 const allSymptoms = () =>
   Object.values(state.symptoms)
-    .filter((s) => !s.deleted)
+    .filter((s) => !s.deleted && childOf(s) === curChildId())
     .sort((a, b) => a.at - b.at);
 
 const symptomLabel = (s) => (s.kind === 'other' ? s.name : SYMPTOM_LABEL[s.kind]) || 'Objaw';
@@ -289,6 +393,7 @@ function lastFever() {
 }
 
 function commitSymptom(s) {
+  s = stampChild(s);
   state.symptoms[s.id] = s;
   state.sympPending[s.id] = s;
   save();
@@ -319,7 +424,8 @@ async function sync() {
   const sent = Object.values(state.pending);
   const sentMeds = Object.values(state.medsPending);
   const sentSymp = Object.values(state.sympPending);
-  if (sent.length || sentMeds.length || sentSymp.length) setDot('busy');
+  const sentKids = Object.values(state.kidsPending);
+  if (sent.length || sentMeds.length || sentSymp.length || sentKids.length) setDot('busy');
 
   try {
     const res = await fetch('api/sync', {
@@ -332,6 +438,8 @@ async function sync() {
         medsChanges: sentMeds,
         sympSince: state.sympRev,
         sympChanges: sentSymp,
+        kidsSince: state.kidsRev,
+        kidsChanges: sentKids,
       }),
     });
 
@@ -360,6 +468,11 @@ async function sync() {
         delete state.sympPending[s.id];
       }
     }
+    for (const k of sentKids) {
+      if (state.kidsPending[k.id] && JSON.stringify(state.kidsPending[k.id]) === JSON.stringify(k)) {
+        delete state.kidsPending[k.id];
+      }
+    }
     for (const e of data.events) state.events[e.id] = e;
     state.rev = data.rev;
     // Starszy serwer nie odeśle tych pól — wtedy zostawiamy stan bez zmian.
@@ -367,6 +480,8 @@ async function sync() {
     if (Number.isFinite(data.medsRev)) state.medsRev = data.medsRev;
     if (Array.isArray(data.symptoms)) for (const s of data.symptoms) state.symptoms[s.id] = s;
     if (Number.isFinite(data.sympRev)) state.sympRev = data.sympRev;
+    if (Array.isArray(data.kids)) for (const k of data.kids) state.kids[k.id] = k;
+    if (Number.isFinite(data.kidsRev)) state.kidsRev = data.kidsRev;
 
     lastError = null;
     setDot('ok');
@@ -402,6 +517,7 @@ function tickClocks() {
 }
 
 function render() {
+  renderBrand();
   renderToday();
   renderSick();
   renderMeds();
@@ -1078,29 +1194,32 @@ function deleteEditor() {
    CHILD trafia do każdego żądania, a gdy dojdzie drugie dziecko, wystarczy
    go tu przełączać. Lokalna kopia i kolejka `ops` działają jak przy
    wpisach: dopisanie nazwy bez zasięgu poleci na serwer później. */
-const SUGG_KEY = 'sen.sugg';
-const CHILD = 'main';
+const SUGG_PREFIX = 'sen.sugg.';
 const CHIPS_SHOWN = 12;
+const suggKey = (child) => SUGG_PREFIX + child;
 
-let sugg = { child: CHILD, med: [], symptom: [], ops: [] };
+let sugg = { child: FIRST_CHILD, med: [], symptom: [], ops: [] };
 let suggBusy = false;
 
+// Wywolywane tez przy przelaczeniu osoby - kazda ma wlasna liste
+// i wlasna kolejke `ops` z czasu bez zasiegu.
 function loadSuggCache() {
+  const child = curChildId();
+  sugg = { child, med: [], symptom: [], ops: [] };
   try {
-    const raw = localStorage.getItem(SUGG_KEY);
+    const raw = localStorage.getItem(suggKey(child));
     if (!raw) return;
     const p = JSON.parse(raw);
-    if (p.child !== CHILD) return;
-    sugg = {
-      child: CHILD,
-      med: Array.isArray(p.med) ? p.med : [],
-      symptom: Array.isArray(p.symptom) ? p.symptom : [],
-      ops: Array.isArray(p.ops) ? p.ops : [],
-    };
+    if (p.child !== child) return;
+    sugg.med = Array.isArray(p.med) ? p.med : [];
+    sugg.symptom = Array.isArray(p.symptom) ? p.symptom : [];
+    sugg.ops = Array.isArray(p.ops) ? p.ops : [];
   } catch {}
 }
 
-const saveSuggCache = () => { try { localStorage.setItem(SUGG_KEY, JSON.stringify(sugg)); } catch {} };
+const saveSuggCache = () => {
+  try { localStorage.setItem(suggKey(sugg.child), JSON.stringify(sugg)); } catch {}
+};
 
 const nameKey = (n) => String(n).trim().toLocaleLowerCase('pl-PL');
 const withoutName = (list, name) => list.filter((n) => nameKey(n) !== nameKey(name));
@@ -1127,17 +1246,20 @@ function forgetName(field, name) {
 async function loadSuggestions() {
   if (suggBusy) return;
   suggBusy = true;
+  const child = sugg.child;
   const ops = sugg.ops.slice();
   try {
     const res = ops.length
       ? await fetch('api/suggestions', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ child: CHILD, ops }),
+          body: JSON.stringify({ child, ops }),
         })
-      : await fetch('api/suggestions?child=' + encodeURIComponent(CHILD));
+      : await fetch('api/suggestions?child=' + encodeURIComponent(child));
     if (!res.ok) throw new Error('HTTP ' + res.status);
     const data = await res.json();
+    // Osoba zmieniona w trakcie żądania — odpowiedź dotyczy już nie tej listy.
+    if (sugg.child !== child) return;
     // Operacje dopisane w trakcie żądania zostają w kolejce na następną rundę.
     sugg.ops = sugg.ops.slice(ops.length);
     sugg.med = data.med || [];
@@ -1584,6 +1706,146 @@ function deleteSickSheet() {
   closeSickSheet();
 }
 
+// ---------- panel osoby ----------
+
+/* W nagłówku stoi dopełniacz („Dzienniczek Pawła”), bo to brzmi jak
+   zdanie, a nie jak etykieta. Strzałki otwierają listę; na telefonie
+   to samo robi przesunięcie palcem w górę/dół po nagłówku. */
+function renderBrand() {
+  const kid = curKid();
+  const label = kid ? (kid.gen || kid.name || '') : '';
+  const el = $('brandKid');
+  el.textContent = label;
+  el.classList.toggle('hidden', !label);
+  $('kidBtn').setAttribute('aria-label',
+    label ? 'Osoba: ' + label + ' — zmień' : 'Wybierz osobę');
+}
+
+// Czy użytkownik tknął pole dopełniacza — jeśli nie, podpowiedź
+// przeliczamy przy każdej literze imienia.
+let kidGenTouched = false;
+let editingKid = null;   // id edytowanej osoby albo null (nowa)
+
+function renderKidList() {
+  const box = $('kidList');
+  box.textContent = '';
+  const cur = curChildId();
+  for (const k of allKids()) {
+    const row = document.createElement('div');
+    row.className = 'kid-row' + (k.id === cur ? ' active' : '');
+
+    const pick = document.createElement('button');
+    pick.type = 'button';
+    pick.className = 'kid-pick';
+    pick.dataset.pick = k.id;
+    pick.textContent = k.name || 'Bez imienia';
+
+    const edit = document.createElement('button');
+    edit.type = 'button';
+    edit.className = 'kid-edit';
+    edit.dataset.edit = k.id;
+    edit.setAttribute('aria-label', 'Zmień imię: ' + (k.name || 'bez imienia'));
+    edit.textContent = 'Zmień';
+
+    row.append(pick, edit);
+    box.append(row);
+  }
+}
+
+function openKidSheet() {
+  closeKidForm();
+  renderKidList();
+  $('kidErr').textContent = '';
+  // Pierwsza osoba powstaje bez imienia (migracja starej bazy) —
+  // otwieramy od razu jej formularz, żeby nie trzeba było szukać.
+  const kid = curKid();
+  if (kid && !kid.name) openKidForm(kid.id);
+  $('kidSheet').classList.remove('hidden');
+}
+
+const closeKidSheet = () => $('kidSheet').classList.add('hidden');
+
+function openKidForm(id) {
+  editingKid = id;
+  const kid = id ? state.kids[id] : null;
+  // Dopełniacz wpisany ręcznie zostaje nietknięty, ale taki, który sam
+  // wyszedł z reguł, dalej idzie za imieniem — poprawka literówki
+  // w imieniu nie zostawia wtedy starej odmiany w nagłówku.
+  kidGenTouched = !!(kid && kid.gen && kid.gen !== genitive(kid.name));
+  $('kidFormTitle').textContent = kid ? 'Imię osoby' : 'Nowa osoba';
+  $('kidNameInput').value = kid ? kid.name || '' : '';
+  $('kidGenInput').value = kid ? kid.gen || '' : '';
+  // Ostatniej osoby nie da się usunąć — apka bez osoby nie ma co pokazać.
+  $('kidDelete').classList.toggle('hidden', !kid || allKids().length < 2);
+  $('kidForm').classList.remove('hidden');
+  $('kidMainActions').classList.add('hidden');
+  $('kidErr').textContent = '';
+  $('kidNameInput').focus();
+}
+
+function closeKidForm() {
+  editingKid = null;
+  $('kidForm').classList.add('hidden');
+  $('kidMainActions').classList.remove('hidden');
+  $('kidErr').textContent = '';
+}
+
+function selectKid(id) {
+  if (id === curChildId()) return;
+  ui.child = id;
+  saveUi();
+  // Podpowiedzi nazw są per osoba — przeładowujemy lokalną kopię i listę.
+  loadSuggCache();
+  render();
+  loadSuggestions();
+}
+
+function saveKidForm() {
+  const name = $('kidNameInput').value.trim();
+  if (!name) {
+    $('kidErr').textContent = 'Podaj imię.';
+    return;
+  }
+  const gen = $('kidGenInput').value.trim() || genitive(name);
+  const prev = editingKid ? state.kids[editingKid] : null;
+  const kid = prev
+    ? { ...prev, name, gen }
+    : { id: newChildId(), name, gen, pos: allKids().length, deleted: false };
+  commitKid(kid);
+  closeKidForm();
+  // Nowa osoba od razu staje się wybraną — po dodaniu chce się do niej wpisywać.
+  if (prev) render();
+  else selectKid(kid.id);
+  renderKidList();
+  showToast(prev ? 'Zapisano imię' : 'Dodano: ' + name);
+}
+
+function deleteKid() {
+  const kid = editingKid ? state.kids[editingKid] : null;
+  if (!kid || allKids().length < 2) return;
+  const label = kid.name || 'bez imienia';
+  if (!confirm('Usunąć osobę „' + label + '”? Jej wpisy zostają w bazie, ale znikną z apki.')) return;
+  commitKid({ ...kid, deleted: true });
+  if (ui.child === kid.id) { ui.child = null; saveUi(); }
+  loadSuggCache();
+  closeKidForm();
+  renderKidList();
+  render();
+  loadSuggestions();
+  showToast('Usunięto osobę');
+}
+
+// Szybka zmiana: strzałki w nagłówku i pionowy swipe chodzą po liście w kółko.
+function stepKid(dir) {
+  const kids = allKids();
+  if (kids.length < 2) return false;
+  const i = kids.findIndex((k) => k.id === curChildId());
+  const next = kids[((i < 0 ? 0 : i) + dir + kids.length) % kids.length];
+  selectKid(next.id);
+  showToast(next.name || 'Bez imienia');
+  return true;
+}
+
 // ---------- znikający dymek ----------
 
 const TOAST_UNDO_MS = 7000;   // tyle trwa okno na „Cofnij”
@@ -1816,16 +2078,18 @@ const TAB_LABELS = {
   sick: 'Przebieg Choroby',
 };
 
-let ui = { hiddenTabs: [] };
+let ui = { hiddenTabs: [], child: null };
 
 function loadUi() {
   // Zawsze startujemy od stanu domyślnego. Bez tego ponowne wywołanie
   // przy pustej pamięci zostawiało poprzednio wczytane ukrycia.
-  ui = { hiddenTabs: [] };
+  ui = { hiddenTabs: [], child: null };
   try {
     const raw = localStorage.getItem(UI_KEY);
     if (raw) {
       const parsed = JSON.parse(raw);
+      // Wybrana osoba też jest ustawieniem urządzenia, nie synchronizujemy jej.
+      if (typeof parsed.child === 'string' && parsed.child) ui.child = parsed.child;
       const hidden = Array.isArray(parsed.hiddenTabs) ? parsed.hiddenTabs.filter((v) => VIEWS.includes(v)) : [];
       // Nigdy nie chowamy wszystkiego — apka bez żadnej karty jest martwa.
       ui.hiddenTabs = hidden.length >= VIEWS.length ? [] : hidden;
@@ -1895,7 +2159,9 @@ function toggleTab(view, visible) {
 async function logout() {
   try { await fetch('api/logout', { method: 'POST' }); } catch {}
   localStorage.removeItem(KEY);
-  localStorage.removeItem(SUGG_KEY);
+  for (const k of Object.keys(localStorage)) {
+    if (k.startsWith(SUGG_PREFIX)) localStorage.removeItem(k);
+  }
   location.reload();
 }
 
@@ -1992,7 +2258,8 @@ document.addEventListener('touchstart', (ev) => {
   if (document.querySelector('.sheet:not(.hidden)')) return;
   const t = ev.touches[0];
   if (t.clientX < SWIPE_EDGE || t.clientX > window.innerWidth - SWIPE_EDGE) return;
-  if (ev.target.closest('input, select, textarea, .sheet, .tabs')) return;
+  // Nagłówek ma własny gest (pionowy, zmiana osoby) — patrz niżej.
+  if (ev.target.closest('input, select, textarea, .sheet, .tabs, .topbar')) return;
   const view = activeView();
   if (!view) return;
   swipe = { x: t.clientX, y: t.clientY, view, cur: $('view-' + view), locked: false,
@@ -2055,6 +2322,66 @@ document.querySelector('.tabs').addEventListener('click', (ev) => {
   render();
 });
 
+$('kidBtn').addEventListener('click', openKidSheet);
+$('kidClose').addEventListener('click', closeKidSheet);
+$('kidAdd').addEventListener('click', () => openKidForm(null));
+$('kidFormCancel').addEventListener('click', closeKidForm);
+$('kidSave').addEventListener('click', saveKidForm);
+$('kidDelete').addEventListener('click', deleteKid);
+$('kidSheet').addEventListener('click', (ev) => { if (ev.target.id === 'kidSheet') closeKidSheet(); });
+
+$('kidList').addEventListener('click', (ev) => {
+  const edit = ev.target.closest('[data-edit]');
+  if (edit) return openKidForm(edit.dataset.edit);
+  const pick = ev.target.closest('[data-pick]');
+  if (!pick) return;
+  selectKid(pick.dataset.pick);
+  closeKidSheet();
+});
+
+for (const el of [$('kidNameInput'), $('kidGenInput')]) {
+  el.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') saveKidForm(); });
+}
+$('kidGenInput').addEventListener('input', () => { kidGenTouched = true; });
+$('kidNameInput').addEventListener('input', () => {
+  if (!kidGenTouched) $('kidGenInput').value = genitive($('kidNameInput').value);
+});
+
+/* Pionowy swipe po nagłówku = szybka zmiana osoby. Celowo TYLKO po
+   nagłówku: globalny gest poziomy (przełączanie kart) i zwykłe
+   przewijanie strony zostają nietknięte — nagłówek jest wykluczony
+   z tamtego nasłuchu, a tu reagujemy wyłącznie na ruch pionowy. */
+const KID_SWIPE_MIN = 24;   // px, od których uznajemy gest
+const KID_SWIPE_LOCK = 8;   // px, po których blokujemy przewijanie
+const topbarEl = document.querySelector('.topbar');
+let kidSwipe = null;
+
+topbarEl.addEventListener('touchstart', (ev) => {
+  if (ev.touches.length !== 1) return;
+  if (document.querySelector('.sheet:not(.hidden)')) return;
+  kidSwipe = { x: ev.touches[0].clientX, y: ev.touches[0].clientY };
+}, { passive: true });
+
+topbarEl.addEventListener('touchmove', (ev) => {
+  if (!kidSwipe) return;
+  const dy = ev.touches[0].clientY - kidSwipe.y;
+  const dx = ev.touches[0].clientX - kidSwipe.x;
+  if (Math.abs(dy) > KID_SWIPE_LOCK && Math.abs(dy) > Math.abs(dx)) ev.preventDefault();
+}, { passive: false });
+
+topbarEl.addEventListener('touchend', (ev) => {
+  const s = kidSwipe;
+  kidSwipe = null;
+  if (!s) return;
+  const t = ev.changedTouches[0];
+  const dy = t.clientY - s.y;
+  if (Math.abs(dy) < KID_SWIPE_MIN || Math.abs(dy) <= Math.abs(t.clientX - s.x)) return;
+  // W górę = następna osoba, jak przy przewijaniu listy.
+  if (stepKid(dy < 0 ? 1 : -1) && navigator.vibrate) navigator.vibrate(12);
+}, { passive: true });
+
+topbarEl.addEventListener('touchcancel', () => { kidSwipe = null; }, { passive: true });
+
 $('menuBtn').addEventListener('click', openMenu);
 $('menuClose').addEventListener('click', closeMenu);
 $('menuSheet').addEventListener('click', (ev) => { if (ev.target.id === 'menuSheet') closeMenu(); });
@@ -2074,8 +2401,8 @@ window.addEventListener('online', sync);
 // ---------- start ----------
 
 load();
-loadSuggCache();
 loadUi();
+loadSuggCache();
 render();
 applyTabVisibility();
 showApp();
