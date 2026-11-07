@@ -510,6 +510,13 @@ body.sleeping .toggle { background: var(--awake); }
 .chart-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
 .chart-head .section-title { margin: 12px 0 4px; min-width: 0; }
 
+/* Rząd „Oś czasu” z przyciskami siedzi bezpośrednio nad listą. Przyciski
+   są wyższe od tytułu, więc wystają poniżej jego dolnego marginesu
+   i stykały się z listą na styk — wyglądało to jak usterka. Odstęp
+   dokładamy tutaj, a nie na `.chart-head`, żeby nie rozpychać nagłówka
+   wykresu temperatury, który jest zagnieżdżony w `#tempChartBox`. */
+#view-sick > .chart-head { margin-bottom: 10px; }
+
 /* Dwa przyciski trzymamy razem po prawej. Na 320 px tytuł i tak nie zmieści
    się w jednym rzędzie z nimi, więc pozwalamy im zawinąć się pod spód
    zamiast rozpychać stronę w poziomie. */
