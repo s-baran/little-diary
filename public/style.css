@@ -407,32 +407,47 @@ body.sleeping .toggle { background: var(--awake); }
 
 .meds-buttons {
   display: grid;
+  grid-template-columns: 1fr 1fr;
   gap: 8px;
   margin: 18px 0 4px;
 }
 
+/* „Inne…” jest przyciskiem innego rodzaju niz reszta — zawsze caly rzad.
+   Przy tym siatka nigdy nie ma dziury przy nieparzystej liczbie kafelkow. */
+.meds-buttons button[data-kind="other"] { grid-column: 1 / -1; }
+
 .meds-buttons button {
   display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 18px 18px;
+  flex-direction: column;
+  justify-content: center;
+  gap: 3px;
+  min-height: 64px;
+  padding: 12px 14px;
   text-align: left;
   background: var(--bg-card);
   border: 1px solid var(--line);
   border-radius: 16px;
   transition: transform .08s, background .15s;
+  position: relative;
+  overflow: hidden;
 }
 
 .meds-buttons button:active { transform: scale(.985); background: var(--bg-soft); }
 
-.med-name { font-size: 18px; font-weight: 600; }
-.med-last { font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
+/* Pasek w kolorze leku na lewej krawedzi kafelka. Lezy absolutnie, zeby
+   nie ruszyc ukladu nazwy i podpisu w jednym rzedzie. */
+.med-bar {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 4px;
+  background: var(--muted);
+}
 
-/* Kolory rozrozniajace lek na pierwszy rzut oka w historii. */
-.pill.med.paracetamol { background: var(--med-a); opacity: 1; }
-.pill.med.ibuprom { background: var(--med-b); opacity: 1; }
-.pill.med.other { background: var(--muted); opacity: 1; }
+/* Dluga nazwa („Inhalacja solą”) ma sie zawinac, a nie rozepchnac kolumny. */
+.med-name { font-size: 16px; font-weight: 600; overflow-wrap: anywhere; }
+.med-last { font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
 
 .day-sep {
   display: block !important;
@@ -487,11 +502,25 @@ body.sleeping .toggle { background: var(--awake); }
   padding-bottom: 1px;
 }
 
-.pill.symp { background: var(--muted); opacity: 1; }
-.pill.symp.fever { background: var(--danger); }
-.pill.symp.vomit, .pill.symp.diarrhea { background: var(--awake); }
-.pill.symp.cough, .pill.symp.runny_nose { background: var(--sleep); }
-.pill.symp.rash { background: var(--med-a); }
+/* Ikony osi czasu. Kolor dziedziczy sie przez `currentColor`: lekom
+   ustawia go JS (kolor konkretnego preparatu), objawom te klasy. */
+.tl-icon {
+  flex: 0 0 20px;
+  width: 20px;
+  height: 20px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+}
+
+.tl-icon .dot { fill: currentColor; stroke: none; }
+
+.tl-icon.symp { color: var(--muted); }
+.tl-icon.symp.fever { color: var(--danger); }
+.tl-icon.symp.vomit, .tl-icon.symp.diarrhea { color: var(--awake); }
+.tl-icon.symp.cough, .tl-icon.symp.runny_nose { color: var(--sleep); }
+.tl-icon.symp.rash { color: var(--med-a); }
 
 .hero-timer.small { font-size: 34px; font-weight: 300; }
 /* Brak danych = brak zegara. Atrapa „--:--” czytała się jak błąd. */

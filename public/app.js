@@ -329,11 +329,6 @@ const lastMed = () => {
   return all.length ? all[all.length - 1] : null;
 };
 
-function lastMedOfKind(kind) {
-  const all = allMeds().filter((m) => m.kind === kind);
-  return all.length ? all[all.length - 1] : null;
-}
-
 const labelOfMed = (m) => m.name || MED_PRESETS[m.kind] || 'Lek';
 
 /* Tożsamość leku na potrzeby odstępów między dawkami. Dla „inne” sam
@@ -351,10 +346,103 @@ function commitMed(m) {
   sync();
 }
 
+function lastMedOfKey(key) {
+  const all = allMeds().filter((m) => medKey(m) === key);
+  return all.length ? all[all.length - 1] : null;
+}
+
+/* Ostatnie podanie leku „inne”, ktory NIE ma wlasnego kafelka. Pod
+   kafelkiem zbiorczym „Inne…” powtarzanie informacji z kafelka obok
+   byloby mylace — tam ma byc to, czego nigdzie indziej nie widac. */
+function lastMedOutsideTiles(tiledKeys) {
+  const all = allMeds().filter((m) => m.kind === 'other' && !tiledKeys.has(medKey(m)));
+  return all.length ? all[all.length - 1] : null;
+}
+
 function giveMed(kind) {
   const now = Date.now();
   act('med', 'Zapisano: ' + MED_PRESETS[kind],
     { id: uid(), given: now, kind, name: MED_PRESETS[kind], deleted: false });
+}
+
+// Wlasny lek uzytkownika: zapis jednym tapnieciem, dokladnie jak preset.
+// `kind` liczy sie z nazwy, wiec dla wlasnych wyjdzie 'other' — baza
+// i API znaja tylko trzy rodzaje i to sie nie zmienia.
+function giveMedByName(name) {
+  act('med', 'Zapisano: ' + name,
+    { id: uid(), given: Date.now(), kind: kindFromName(name), name, deleted: false });
+}
+
+/* Kafelki na karcie Leki: dwa presety, do czterech najczesciej podawanych
+   wlasnych lekow z ostatniego tygodnia i „Inne…” na koncu. */
+const MED_TILES_OWN = 4;
+const MED_TILES_WINDOW = 7;   // dni
+
+function medTiles() {
+  const from = Date.now() - MED_TILES_WINDOW * DAY;
+  const groups = new Map();
+
+  for (const m of allMeds()) {
+    if (m.kind !== 'other' || m.given < from) continue;
+    const key = medKey(m);
+    const g = groups.get(key);
+    // allMeds() jest chronologiczne, wiec na koncu zostaje pisownia
+    // i czas z NAJNOWSZEGO podania — ta sama, co w historii.
+    if (g) { g.count++; g.last = m.given; g.name = labelOfMed(m); }
+    else groups.set(key, { key, name: labelOfMed(m), count: 1, last: m.given });
+  }
+
+  const own = [...groups.values()]
+    .sort((a, b) => b.count - a.count || b.last - a.last)
+    .slice(0, MED_TILES_OWN)
+    // Kolejnosc kafelkow musi byc stabilna: po sortowaniu wedlug liczby
+    // podan kafelki skakalyby pod palcem po kazdym zapisie.
+    .sort((a, b) => a.name.localeCompare(b.name, 'pl'));
+
+  return [
+    { role: 'preset', kind: 'paracetamol', key: 'paracetamol', name: MED_PRESETS.paracetamol },
+    { role: 'preset', kind: 'ibuprom', key: 'ibuprom', name: MED_PRESETS.ibuprom },
+    ...own.map((g) => ({ role: 'own', kind: 'own', key: g.key, name: g.name })),
+    { role: 'other', kind: 'other', key: 'other', name: 'Inne…' },
+  ];
+}
+
+/* ------------------------------------------------------------------
+   Kolory lekow. Liczba lekow jest nieznana, wiec klasy CSS per lek nie
+   maja sensu — kolor idzie inline.
+
+   Paleta to HSL o nasyceniu i jasnosci jak --med-a/--med-b, a odcienie
+   sa celowo poprzestawiane, zeby dwa kolejno przydzielone kolory mocno
+   sie roznily. Odcienie 285 i 169 (bliskie --med-a/--med-b, czyli
+   Paracetamolowi i Ibupromowi) sa na koncu listy, zeby wlasny lek nie
+   udawal presetu; przy ponad ośmiu lekach i tak lepiej miec je w uzyciu
+   niz powtarzac kolor.
+
+   Przydzial idzie wedlug kolejnosci PIERWSZEGO podania — historia jest
+   stabilna, wiec lek raz zapisany trzyma swoj kolor na zawsze.
+   ------------------------------------------------------------------ */
+const MED_HUES = [28, 212, 95, 330, 45, 255, 190, 135, 285, 169];
+const MED_PRESET_COLORS = { paracetamol: '#c99bd8', ibuprom: '#7fc4b8' };  // --med-a / --med-b
+
+const medPaletteColor = (i) => 'hsl(' + MED_HUES[i % MED_HUES.length] + ' 42% 71%)';
+
+let medColorCache = null;   // mapa medKey -> kolor, budowana raz na render
+
+function medColorMap() {
+  if (medColorCache) return medColorCache;
+  const map = new Map();
+  let next = 0;
+  for (const m of allMeds()) {
+    const key = medKey(m);
+    if (map.has(key)) continue;
+    map.set(key, m.kind === 'other' ? medPaletteColor(next++) : MED_PRESET_COLORS[m.kind]);
+  }
+  return (medColorCache = map);
+}
+
+function medColorOfKey(key) {
+  if (MED_PRESET_COLORS[key]) return MED_PRESET_COLORS[key];
+  return medColorMap().get(key) || medPaletteColor(0);
 }
 
 // ---------- objawy ----------
@@ -517,6 +605,7 @@ function tickClocks() {
 }
 
 function render() {
+  medColorCache = null;   // kolory lekow liczymy raz na render, nie raz na wiersz
   renderBrand();
   renderToday();
   renderSick();
@@ -635,6 +724,48 @@ function buildSymptomGrid() {
     b.append(n, l);
     grid.append(b);
   }
+}
+
+/* Ikony osi czasu. Inline SVG budowane imperatywnie — ten sam sposob,
+   co wykres temperatury, zero plikow i zero zaleznosci. Kolor bierzemy
+   z `currentColor`, wiec wystarczy ustawic `color` na samym <svg>. */
+const SVG_NS = 'http://www.w3.org/2000/svg';
+
+function svgIcon(cls) {
+  const svg = document.createElementNS(SVG_NS, 'svg');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('class', cls);
+  svg.setAttribute('aria-hidden', 'true');
+  return svg;
+}
+
+const svgEl = (name, attrs) => {
+  const el = document.createElementNS(SVG_NS, name);
+  for (const k of Object.keys(attrs)) el.setAttribute(k, attrs[k]);
+  return el;
+};
+
+// Kapsulka ustawiona na skos, z przewiazka w polowie.
+function medIcon() {
+  const svg = svgIcon('tl-icon');
+  const g = svgEl('g', { transform: 'rotate(-45 12 12)' });
+  g.append(
+    svgEl('rect', { x: 2.5, y: 8, width: 19, height: 8, rx: 4 }),
+    svgEl('line', { x1: 12, y1: 8, x2: 12, y2: 16 })
+  );
+  svg.append(g);
+  return svg;
+}
+
+// Wykrzyknik w kolku — czytelny takze w 18 px.
+function sympIcon(kind) {
+  const svg = svgIcon('tl-icon symp ' + kind);
+  svg.append(
+    svgEl('circle', { cx: 12, cy: 12, r: 9 }),
+    svgEl('line', { x1: 12, y1: 7.5, x2: 12, y2: 13.5 }),
+    svgEl('circle', { cx: 12, cy: 16.6, r: 1.15, class: 'dot' })
+  );
+  return svg;
 }
 
 // Wykres temperatury: proste SVG, bez bibliotek. Oś X to czas, oś Y stopnie.
@@ -795,12 +926,12 @@ function renderSick() {
     const when = document.createElement('div');
     when.className = 'entry-dur';
     when.textContent = fmtTime(it.at);
-    const pill = document.createElement('div');
+    let icon;
 
     if (it.type === 'symp') {
       const s = it.obj;
       li.dataset.sympId = s.id;
-      pill.className = 'pill symp ' + s.kind;
+      icon = sympIcon(s.kind);
       title.textContent = s.kind === 'fever' && s.value != null
         ? symptomLabel(s) + ' ' + fmtTemp(s.value)
         : symptomLabel(s);
@@ -810,14 +941,55 @@ function renderSick() {
     } else {
       const m = it.obj;
       li.dataset.medId = m.id;
-      pill.className = 'pill med ' + m.kind;
+      icon = medIcon();
+      icon.style.color = medColorOfKey(medKey(m));
       title.textContent = labelOfMed(m);
       meta.textContent = 'lek';
     }
 
     box.append(title, meta);
-    li.append(pill, box, when);
+    li.append(icon, box, when);
     list.append(li);
+  }
+}
+
+/* Nazwy pokazane jako kafelki — panel „Inne…” ich nie podpowiada, bo
+   tam sa dostepne jednym tapnieciem obok. */
+let medTileNames = new Set();
+
+function renderMedTiles(now) {
+  const tiles = medTiles();
+  const tiledKeys = new Set(tiles.filter((t) => t.role === 'own').map((t) => t.key));
+  medTileNames = new Set(tiles.map((t) => nameKey(t.name)));
+  renderChips('medChips');
+
+  const box = $('medButtons');
+  box.textContent = '';
+
+  for (const t of tiles) {
+    const b = document.createElement('button');
+    b.dataset.kind = t.kind;
+    if (t.role === 'own') b.dataset.medName = t.name;
+
+    const bar = document.createElement('span');
+    bar.className = 'med-bar';
+    // „Inne…” to kafelek zbiorczy, wiec zostaje neutralny.
+    if (t.role !== 'other') bar.style.background = medColorOfKey(t.key);
+
+    const nameEl = document.createElement('span');
+    nameEl.className = 'med-name';
+    nameEl.textContent = t.name;
+
+    const lastEl = document.createElement('span');
+    lastEl.className = 'med-last';
+    lastEl.setAttribute('role', 'button');
+    lastEl.tabIndex = 0;
+    const m = t.role === 'other' ? lastMedOutsideTiles(tiledKeys) : lastMedOfKey(t.key);
+    lastEl.textContent = m ? fmtAgo(m.given, now) : 'nie podawano';
+    if (m) lastEl.dataset.exact = m.given;
+
+    b.append(bar, nameEl, lastEl);
+    box.append(b);
   }
 }
 
@@ -846,14 +1018,7 @@ function renderMeds() {
     $('medSince').textContent = 'Nic jeszcze nie podano';
   }
 
-  // Pod każdym przyciskiem: kiedy ostatnio podano właśnie ten lek.
-  for (const el of document.querySelectorAll('[data-last]')) {
-    const kind = el.dataset.last;
-    const m = lastMedOfKind(kind);
-    el.textContent = m ? fmtAgo(m.given, now) : 'nie podawano';
-    if (m) el.dataset.exact = m.given;
-    else delete el.dataset.exact;
-  }
+  renderMedTiles(now);
 
   const list = $('medList');
   list.textContent = '';
@@ -892,7 +1057,8 @@ function renderMeds() {
     li.dataset.medId = m.id;
 
     const pill = document.createElement('div');
-    pill.className = 'pill med ' + m.kind;
+    pill.className = 'pill med';
+    pill.style.background = medColorOfKey(medKey(m));
 
     const box = document.createElement('div');
     box.className = 'entry';
@@ -1379,9 +1545,11 @@ function renderChips(boxId) {
   const input = $(box.dataset.input);
   const rowHidden = !!input.closest('.hidden');
   const typed = nameKey(input.value);
-  const names = sugg[box.dataset.field]
-    .filter((n) => !typed || (nameKey(n).includes(typed) && nameKey(n) !== typed))
-    .slice(0, CHIPS_SHOWN);
+  let list = sugg[box.dataset.field]
+    .filter((n) => !typed || (nameKey(n).includes(typed) && nameKey(n) !== typed));
+  // Lek z kafelka na karcie to w panelu tylko szum — tam jest o tapniecie dalej.
+  if (box.dataset.field === 'med') list = list.filter((n) => !medTileNames.has(nameKey(n)));
+  const names = list.slice(0, CHIPS_SHOWN);
 
   box.textContent = '';
   box.classList.toggle('hidden', rowHidden || !names.length);
@@ -1409,6 +1577,16 @@ function onChipClick(ev) {
   const pick = ev.target.closest('[data-name]');
   const del = ev.target.closest('[data-del]');
   if (pick) {
+    /* W panelu NOWEGO leku tapniecie nazwy od razu zapisuje podanie —
+       inaczej dodanie znanego leku to trzy tapniecia. W edycji istniejacego
+       podania i przy objawach chip dalej tylko wypelnia pole. */
+    if (box.id === 'medChips' && editingMed === null) {
+      const name = pick.dataset.name;
+      closeMedSheet();
+      giveMedByName(name);
+      rememberName('med', name);
+      return;
+    }
     $(box.dataset.input).value = pick.dataset.name;
     renderChips(box.id);
   } else if (del) {
@@ -1437,10 +1615,15 @@ function openMedSheet(id) {
   $('medErr').textContent = '';
   $('medDelete').classList.toggle('hidden', !m);
 
+  // Chipy renderujemy po odsloniecie panelu, bo renderChips ukrywa je,
+  // gdy pole nazwy siedzi w czyms schowanym.
+  $('medSheet').classList.remove('hidden');
   renderChips('medChips');
   loadSuggestions();
-  $('medSheet').classList.remove('hidden');
-  if (!m) setTimeout(() => $('medName').focus(), 50);
+  /* Przy nowym wpisie klawiatura telefonu zaslonilaby liste podpowiedzi,
+     a to z niej dodaje sie lek dwoma tapnieciami. Autofocus zostaje
+     tylko wtedy, gdy nie ma czego pokazac. */
+  if (!m && !$('medChips').children.length) setTimeout(() => $('medName').focus(), 50);
 }
 
 const closeMedSheet = () => {
@@ -2179,9 +2362,10 @@ $('medButtons').addEventListener('click', (ev) => {
   const b = ev.target.closest('[data-kind]');
   if (!b) return;
   if (navigator.vibrate) navigator.vibrate(12);
-  // Leki predefiniowane zapisują się jednym tapnięciem; „Inne” musi
+  // Presety i własne leki zapisują się jednym tapnięciem; „Inne” musi
   // najpierw zapytać o nazwę.
   if (b.dataset.kind === 'other') openMedSheet(null);
+  else if (b.dataset.kind === 'own') giveMedByName(b.dataset.medName);
   else giveMed(b.dataset.kind);
 });
 

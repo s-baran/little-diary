@@ -1,7 +1,7 @@
 /* Cel service workera: apka ma się otworzyć i pokazać ostatni znany stan
    nawet bez zasięgu. Zapisy i tak kolejkuje app.js w localStorage. */
 
-const CACHE = 'sen-v1';
+const CACHE = 'sen-v2';
 const SHELL = ['./', './index.html', './app.js', './style.css', './manifest.webmanifest', './icon-192-v2.png', './icon-512-v2.png', './icon-180-v2.png'];
 
 self.addEventListener('install', (e) => {
