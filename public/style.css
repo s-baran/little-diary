@@ -416,6 +416,11 @@ body.sleeping .toggle { background: var(--awake); }
    Przy tym siatka nigdy nie ma dziury przy nieparzystej liczbie kafelkow. */
 .meds-buttons button[data-kind="other"] { grid-column: 1 / -1; }
 
+/* Wlasnych kafelkow moze byc 5, czyli przed pelnoszerokosciowym „Inne…”
+   stoi nieparzysta liczba kafelkow i w ostatnim rzedzie zostawalaby dziura.
+   Ostatni kafelek przed „Inne…” idzie wtedy na caly rzad. */
+.meds-buttons button:nth-last-child(2):nth-child(odd) { grid-column: 1 / -1; }
+
 .meds-buttons button {
   display: flex;
   flex-direction: column;

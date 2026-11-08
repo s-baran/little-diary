@@ -374,9 +374,17 @@ function giveMedByName(name) {
 }
 
 /* Kafelki na karcie Leki: dwa presety, do czterech najczesciej podawanych
-   wlasnych lekow z ostatniego tygodnia i „Inne…” na koncu. */
+   wlasnych lekow z ostatniego tygodnia, piate miejsce dla ostatnio
+   podanego leku i „Inne…” na koncu. */
 const MED_TILES_OWN = 4;
 const MED_TILES_WINDOW = 7;   // dni
+
+/* Piate miejsce jest zarezerwowane dla leku podanego ostatnio. Bez niego
+   zupelnie nowy lek jest niewidoczny na karcie, dopoki nie dogoni czwartego
+   w rankingu czestosci — czyli po kilku podaniach, a wlasnie swiezo
+   wprowadzony lek podaje sie teraz najczesciej. Dzieki tej rezerwacji jest
+   pod palcem od pierwszego podania. */
+const MED_TILE_RECENT_SLOT = true;
 
 function medTiles() {
   const from = Date.now() - MED_TILES_WINDOW * DAY;
@@ -392,12 +400,21 @@ function medTiles() {
     else groups.set(key, { key, name: labelOfMed(m), count: 1, last: m.given });
   }
 
-  const own = [...groups.values()]
-    .sort((a, b) => b.count - a.count || b.last - a.last)
-    .slice(0, MED_TILES_OWN)
-    // Kolejnosc kafelkow musi byc stabilna: po sortowaniu wedlug liczby
-    // podan kafelki skakalyby pod palcem po kazdym zapisie.
-    .sort((a, b) => a.name.localeCompare(b.name, 'pl'));
+  const byCount = [...groups.values()]
+    .sort((a, b) => b.count - a.count || b.last - a.last);
+
+  const own = byCount.slice(0, MED_TILES_OWN);
+
+  // Ostatnio podany lek z okna. Jesli nie zmiescil sie w czwartce
+  // najczestszych, dostaje dodatkowy, piaty kafelek.
+  if (MED_TILE_RECENT_SLOT && byCount.length > MED_TILES_OWN) {
+    const recent = byCount.reduce((a, b) => (b.last > a.last ? b : a));
+    if (!own.includes(recent)) own.push(recent);
+  }
+
+  // Kolejnosc kafelkow musi byc stabilna: po sortowaniu wedlug liczby
+  // podan kafelki skakalyby pod palcem po kazdym zapisie.
+  own.sort((a, b) => a.name.localeCompare(b.name, 'pl'));
 
   return [
     { role: 'preset', kind: 'paracetamol', key: 'paracetamol', name: MED_PRESETS.paracetamol },
