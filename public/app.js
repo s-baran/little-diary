@@ -592,6 +592,9 @@ async function sync() {
     setDot('ok');
     save();
     render();
+    // Dopiero tu moze byc znana lista osob — przy swiezej instalacji
+    // migracja starych ukryc czeka na pierwszy sync.
+    if (migrateHiddenTabs()) applyTabVisibility();
     // Zaległe podpowiedzi z czasu bez zasięgu lecą razem z udanym syncem.
     if (sugg.ops.length) loadSuggestions();
   } catch (err) {
@@ -2092,6 +2095,8 @@ function selectKid(id) {
   // Podpowiedzi nazw są per osoba — przeładowujemy lokalną kopię i listę.
   loadSuggCache();
   render();
+  // Nowa osoba moze miec inny zestaw kart niz poprzednia.
+  applyTabVisibility();
   loadSuggestions();
 }
 
@@ -2121,7 +2126,10 @@ function deleteKid() {
   const label = kid.name || 'bez imienia';
   if (!confirm('Usunąć osobę „' + label + '”? Jej wpisy zostają w bazie, ale znikną z apki.')) return;
   commitKid({ ...kid, deleted: true });
-  if (ui.child === kid.id) { ui.child = null; saveUi(); }
+  // Ukrycia usunietej osoby sa juz nikomu niepotrzebne — `sen.ui` nie ma puchnac.
+  if (ui.child === kid.id) ui.child = null;
+  delete ui.hiddenTabsByChild[kid.id];
+  saveUi();
   loadSuggCache();
   closeKidForm();
   renderKidList();
@@ -2419,30 +2427,78 @@ const TAB_LABELS = {
   sick: 'Przebieg Choroby',
 };
 
-let ui = { hiddenTabs: [], child: null, hideMeds: false };
+/* Ukryte karty sa per osoba, bo „Przebieg Choroby” ma sens glownie dla
+   tego dziecka, ktore wlasnie choruje — ale dalej per urzadzenie, wiec
+   mapa siedzi w `sen.ui`, a nie w synchronizowanej bazie.
+   `hiddenTabs` to osierocony, globalny format z poprzedniej wersji;
+   trzymamy go w `hiddenTabsToMigrate` do czasu, gdy znana bedzie lista
+   osob (patrz `migrateHiddenTabs`). */
+const defaultUi = () => ({ hiddenTabsByChild: {}, hiddenTabsToMigrate: null, child: null, hideMeds: false });
+
+let ui = defaultUi();
+
+// Lista ukrytych kart nie moze zjesc wszystkich — apka bez zadnej karty
+// jest martwa, wiec uszkodzony albo stary wpis czyscimy do zera ukryc.
+function sanitizeHidden(list) {
+  const hidden = Array.isArray(list) ? [...new Set(list.filter((v) => VIEWS.includes(v)))] : [];
+  return hidden.length >= VIEWS.length ? [] : hidden;
+}
 
 function loadUi() {
   // Zawsze startujemy od stanu domyślnego. Bez tego ponowne wywołanie
   // przy pustej pamięci zostawiało poprzednio wczytane ukrycia.
-  ui = { hiddenTabs: [], child: null, hideMeds: false };
+  ui = defaultUi();
   try {
     const raw = localStorage.getItem(UI_KEY);
     if (raw) {
       const parsed = JSON.parse(raw);
       // Wybrana osoba też jest ustawieniem urządzenia, nie synchronizujemy jej.
       if (typeof parsed.child === 'string' && parsed.child) ui.child = parsed.child;
-      // Ukrycie leków na osi czasu to też ustawienie urządzenia.
+      // Ukrycie leków na osi czasu zostaje globalne, dla całego urządzenia.
       ui.hideMeds = parsed.hideMeds === true;
-      const hidden = Array.isArray(parsed.hiddenTabs) ? parsed.hiddenTabs.filter((v) => VIEWS.includes(v)) : [];
-      // Nigdy nie chowamy wszystkiego — apka bez żadnej karty jest martwa.
-      ui.hiddenTabs = hidden.length >= VIEWS.length ? [] : hidden;
+      const byChild = parsed.hiddenTabsByChild;
+      if (byChild && typeof byChild === 'object' && !Array.isArray(byChild)) {
+        for (const [id, list] of Object.entries(byChild)) {
+          if (id) ui.hiddenTabsByChild[id] = sanitizeHidden(list);
+        }
+      }
+      /* Stare, globalne ukrycia (albo znacznik z poprzedniego uruchomienia,
+         ktoremu nie udalo sie jeszcze zmaterializowac) odkladamy na boku.
+         Przy swiezej instalacji `loadUi()` biegnie, zanim pierwszy sync
+         przyniesie liste osob, wiec nie ma komu ich przepisac od razu. */
+      const legacy = Array.isArray(parsed.hiddenTabsToMigrate)
+        ? parsed.hiddenTabsToMigrate
+        : byChild === undefined
+          ? parsed.hiddenTabs
+          : null;
+      if (Array.isArray(legacy)) ui.hiddenTabsToMigrate = sanitizeHidden(legacy);
     }
   } catch {}
 }
 
 const saveUi = () => { try { localStorage.setItem(UI_KEY, JSON.stringify(ui)); } catch {} };
 
-const visibleTabs = () => VIEWS.filter((v) => !ui.hiddenTabs.includes(v));
+/* Przepisuje stare, globalne ukrycia na kazda osobe istniejaca w chwili
+   migracji — po aktualizacji nic nie ma sie samo odkryc ani schowac.
+   Osoby dodane pozniej startuja z pelnym zestawem kart, dlatego po
+   zapisaniu kasujemy znacznik: drugi raz migracja juz nie pobiegnie. */
+function migrateHiddenTabs() {
+  const pending = ui.hiddenTabsToMigrate;
+  if (!Array.isArray(pending)) return false;
+  const kids = allKids();
+  if (!kids.length) return false;   // lista osob dojdzie z pierwszym syncem
+  for (const k of kids) {
+    if (!ui.hiddenTabsByChild[k.id]) ui.hiddenTabsByChild[k.id] = [...pending];
+  }
+  ui.hiddenTabsToMigrate = null;
+  saveUi();
+  return true;
+}
+
+const hiddenTabsFor = (childId) => ui.hiddenTabsByChild[childId] || [];
+const curHiddenTabs = () => hiddenTabsFor(curChildId());
+
+const visibleTabs = () => VIEWS.filter((v) => !curHiddenTabs().includes(v));
 
 function activateTab(view) {
   for (const b of document.querySelectorAll('.tabs button')) {
@@ -2453,8 +2509,9 @@ function activateTab(view) {
 
 function applyTabVisibility() {
   const shown = visibleTabs();
+  const hidden = curHiddenTabs();
   for (const b of document.querySelectorAll('.tabs button')) {
-    b.classList.toggle('hidden', ui.hiddenTabs.includes(b.dataset.view));
+    b.classList.toggle('hidden', hidden.includes(b.dataset.view));
   }
   // Gdy schowano kartę akurat otwartą, przeskakujemy na pierwszą widoczną.
   const active = document.querySelector('.tabs button.active:not(.hidden)');
@@ -2464,6 +2521,10 @@ function applyTabVisibility() {
 function openMenu() {
   const box = $('tabToggles');
   box.textContent = '';
+  // Checkboxy dotycza jednej osoby, wiec naglowek musi mowic czyjej.
+  const kid = curKid();
+  $('tabTogglesTitle').textContent = kid && kid.name ? 'Widoczne karty \u2014 ' + kid.name : 'Widoczne karty';
+  const hidden = curHiddenTabs();
   for (const v of VIEWS) {
     const row = document.createElement('label');
     row.className = 'switch-row';
@@ -2472,7 +2533,7 @@ function openMenu() {
     const cb = document.createElement('input');
     cb.type = 'checkbox';
     cb.dataset.tab = v;
-    cb.checked = !ui.hiddenTabs.includes(v);
+    cb.checked = !hidden.includes(v);
     row.append(span, cb);
     box.append(row);
   }
@@ -2483,10 +2544,12 @@ function openMenu() {
 const closeMenu = () => $('menuSheet').classList.add('hidden');
 
 function toggleTab(view, visible) {
+  const hidden = curHiddenTabs();
   const next = visible
-    ? ui.hiddenTabs.filter((v) => v !== view)
-    : [...new Set([...ui.hiddenTabs, view])];
+    ? hidden.filter((v) => v !== view)
+    : [...new Set([...hidden, view])];
 
+  // Limit liczymy dla biezacej osoby — reszta ma wlasne listy.
   if (next.length >= VIEWS.length) {
     $('menuErr').textContent = 'Przynajmniej jedna karta musi zostać.';
     const cb = $('tabToggles').querySelector(`[data-tab="${view}"]`);
@@ -2494,7 +2557,7 @@ function toggleTab(view, visible) {
     return;
   }
   $('menuErr').textContent = '';
-  ui.hiddenTabs = next;
+  ui.hiddenTabsByChild[curChildId()] = next;
   saveUi();
   applyTabVisibility();
 }
@@ -2745,6 +2808,7 @@ window.addEventListener('online', sync);
 
 load();
 loadUi();
+migrateHiddenTabs();
 loadSuggCache();
 render();
 applyTabVisibility();
