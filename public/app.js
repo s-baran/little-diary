@@ -1038,7 +1038,11 @@ function renderMeds() {
   const list = $('medList');
   /* Liste budujemy od zera, wiec odsloniety wiersz przestaje istniec.
      Stan gestu zerujemy TU, zanim zniknie element — inaczej zostalaby
-     referencja do wyrzuconego <li>. */
+     referencja do wyrzuconego <li>. Zapamietujemy za to, KTORY wpis byl
+     odsloniety: render leci co minute i po kazdej synchronizacji, wiec
+     bez tego przycisk chowalby sie uzytkownikowi spod palca. */
+  const keepId = rowOpen ? rowOpen.li.dataset.medId : null;
+  const keepOff = rowOpen ? rowOpen.off : 0;
   rowOpen = null;
   rowDrag = null;
   list.textContent = '';
@@ -1110,6 +1114,13 @@ function renderMeds() {
 
     li.append(rowActionBtn('edit'), rowActionBtn('del'), face);
     list.append(li);
+
+    // Odslonienie przezywa przebudowe listy; skasowanego wpisu nie ma czym
+    // odtworzyc, wiec wtedy po prostu nic sie nie dzieje.
+    if (keepId && m.id === keepId) {
+      rowOpen = { li, off: keepOff };
+      setRowFace(li, keepOff, false);
+    }
   }
 }
 
