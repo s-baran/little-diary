@@ -1956,6 +1956,10 @@ function openSickSheet(id, kindForNew) {
   sickPrefill = { value: $('sickAt').value, ts };
   $('sickErr').textContent = '';
   $('sickDelete').classList.toggle('hidden', !s);
+  /* Przy nowym wpisie rodzaj jest już wybrany tapnięciem w kafelek, więc
+     lista rozwijana tylko zaśmieca panel. Przy edycji zostaje — bez niej
+     nie dałoby się poprawić źle klikniętego objawu. */
+  $('sickKindRow').classList.toggle('hidden', !s);
 
   syncSickFields();
   loadSuggestions();
