@@ -860,6 +860,10 @@ body.sleeping .toggle { background: var(--awake); }
   left: 0;
   right: 0;
   bottom: 0;
+  /* Wiersze Historii podan maja wlasny z-index (gest), wiec bez tego
+     przewijana lista wjezdzalaby na pasek zakladek. Nizej niz panele
+     (40) i toast (60), zeby ich nie zaslaniac. */
+  z-index: 30;
   display: flex;
   align-items: stretch;
   padding: 6px 6px calc(6px + env(safe-area-inset-bottom));
@@ -1046,7 +1050,9 @@ body.sleeping .toggle { background: var(--awake); }
   gap: 12px;
   padding: 13px 14px;
   background: var(--bg-card);
-  border-radius: 14px;
+  /* Bez wlasnego zaokraglenia: zaokraglony jest <li>, ktory obcina
+     wszystko razem. Gdy powierzchnia miala swoj promien, na styku
+     z przyciskiem widac bylo wciecie w rogach. */
 }
 
 #medList li.swipe-row:active .row-face { background: var(--bg-soft); }
