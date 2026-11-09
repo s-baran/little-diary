@@ -496,14 +496,6 @@ body.sleeping .toggle { background: var(--awake); }
   font-variant-numeric: tabular-nums;
 }
 
-/* Podpis z czasem jest własnym celem dotyku — pokazuje dokładną datę
-   zamiast uruchamiać akcję przycisku. */
-[data-exact] {
-  cursor: pointer;
-  border-bottom: 1px dashed var(--line);
-  padding-bottom: 1px;
-}
-
 /* Ikony osi czasu. Kolor dziedziczy sie przez `currentColor`: lekom
    ustawia go JS (kolor konkretnego preparatu), objawom te klasy. */
 .tl-icon {

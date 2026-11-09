@@ -466,7 +466,7 @@ function medColorOfKey(key) {
 
 // Kolejność decyduje o układzie przycisków — najczęstsze najwyżej.
 const SYMPTOM_PRESETS = [
-  ['fever', 'Gorączka'],
+  ['fever', 'Temperatura'],
   ['vomit', 'Wymioty'],
   ['diarrhea', 'Biegunka'],
   ['cough', 'Kaszel'],
@@ -508,7 +508,7 @@ function commitSymptom(s) {
 
 function addSymptom(kind) {
   const now = Date.now();
-  // Gorączka i „inne” potrzebują jeszcze jednej informacji, reszta to
+  // Temperatura i „inne” potrzebują jeszcze jednej informacji, reszta to
   // jedno tapnięcie i koniec.
   if (kind === 'fever') return openTempSheet();
   if (kind === 'other') return openSickSheet(null, 'other');
@@ -892,8 +892,6 @@ function renderSick() {
     const hits = allSymptoms().filter((s) => s.kind === kind);
     const m = hits.length ? hits[hits.length - 1] : null;
     el.textContent = m ? fmtAgo(m.at, now) : '';
-    if (m) el.dataset.exact = m.at;
-    else delete el.dataset.exact;
   }
 
   // Wykres z pomiarów ostatnich 7 dni; starsze wpisy tylko na osi czasu.
@@ -1002,11 +1000,8 @@ function renderMedTiles(now) {
 
     const lastEl = document.createElement('span');
     lastEl.className = 'med-last';
-    lastEl.setAttribute('role', 'button');
-    lastEl.tabIndex = 0;
     const m = t.role === 'other' ? lastMedOutsideTiles(tiledKeys) : lastMedOfKey(t.key);
     lastEl.textContent = m ? fmtAgo(m.given, now) : 'nie podawano';
-    if (m) lastEl.dataset.exact = m.given;
 
     b.append(bar, nameEl, lastEl);
     box.append(b);
@@ -1765,10 +1760,10 @@ function summaryToText(s) {
   linie.push('');
 
   if (s.fevers.length) {
-    linie.push('Gorączka: ' + liczPomiary(s.fevers.length) + ', najwyższa ' +
+    linie.push('Temperatura: ' + liczPomiary(s.fevers.length) + ', najwyższa ' +
       fmtTemp(s.maxTemp) + ' (' + fmtShortDate(s.maxAt) + ')');
   } else {
-    linie.push('Gorączka: nie mierzono');
+    linie.push('Temperatura: nie mierzono');
   }
   linie.push('Objawy: ' + (s.objawy.length ? s.objawy.map(([k, n]) => k + ' ×' + n).join(', ') : 'brak zapisanych'));
   linie.push('Leki: ' + (s.leki.length ? s.leki.map(([k, n]) => k + ' ×' + n).join(', ') : 'brak zapisanych'));
@@ -1825,7 +1820,7 @@ function renderDoctor() {
     li.append(b, span);
     fakty.append(li);
   };
-  fakt('Gorączka', s.fevers.length
+  fakt('Temperatura', s.fevers.length
     ? liczPomiary(s.fevers.length) + ' · najwyższa ' + fmtTemp(s.maxTemp) + ' (' + fmtShortDate(s.maxAt) + ')'
     : 'nie mierzono');
   fakt('Objawy', s.objawy.length ? s.objawy.map(([k, n]) => k + ' ×' + n).join(', ') : 'brak zapisanych');
@@ -2334,21 +2329,6 @@ $('editType').addEventListener('click', (ev) => {
   if (!b) return;
   for (const x of $('editType').children) x.classList.toggle('active', x === b);
 });
-
-// Łapiemy w fazie przechwytywania, zanim kliknięcie dojdzie do przycisku
-// pod spodem — stuknięcie w „3 dni temu” ma pokazać datę, a nie zapisać dawki.
-document.addEventListener('click', (ev) => {
-  const el = ev.target.closest('[data-exact]');
-  if (!el) return;
-  ev.preventDefault();
-  ev.stopPropagation();
-  const ts = Number(el.dataset.exact);
-  if (Number.isFinite(ts)) {
-    showToast(new Date(ts).toLocaleString('pl-PL', {
-      weekday: 'long', day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit',
-    }));
-  }
-}, true);
 
 $('symptomGrid').addEventListener('click', (ev) => {
   const b = ev.target.closest('[data-kind]');
