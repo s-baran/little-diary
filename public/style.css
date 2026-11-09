@@ -1018,3 +1018,70 @@ body.sleeping .toggle { background: var(--awake); }
 }
 
 .chip button:active { background: var(--bg-soft); }
+
+/* ---------- gest na wierszu Historii podan ---------- */
+
+/* Wiersz odslania przyciski, ktore leza POD powierzchnia `.row-face`.
+   Powierzchnia jedzie za palcem, a `overflow: hidden` obcina ja i
+   przyciski do zaokraglonego wiersza. `touch-action: pan-y` zostawia
+   przegladarce pionowe przewijanie listy, a poziom bierze nasz gest. */
+#medList li.swipe-row {
+  display: block;
+  position: relative;
+  padding: 0;
+  overflow: hidden;
+  background: transparent;
+  touch-action: pan-y;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+#medList li.swipe-row:active { background: transparent; }
+
+#medList .row-face {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 13px 14px;
+  background: var(--bg-card);
+  border-radius: 14px;
+}
+
+#medList li.swipe-row:active .row-face { background: var(--bg-soft); }
+
+/* Klasa dokladana tylko na czas powrotu i zatrzasniecia — w trakcie
+   przeciagania wiersz musi isc dokladnie za palcem, bez opoznienia.
+   Przy `prefers-reduced-motion` nie dokladamy jej wcale (patrz app.js). */
+.row-anim { transition: transform .18s ease-out; }
+
+.row-act {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 80px;            /* ROW_ACT_W w app.js */
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+}
+
+/* Czerwien jednoznacznie oznacza kasowanie, wiec olowek dostaje
+   spokojne, chlodne tlo. `--danger` przygaszona tlem apki, zeby nie
+   razila w nocy. */
+.row-act.del { right: 0; background: var(--danger); color: var(--text); }
+.row-act.del { background: color-mix(in srgb, var(--danger) 62%, var(--bg)); }
+.row-act.edit { left: 0; background: var(--bg-soft); color: var(--sleep); }
+
+.row-act-icon {
+  width: 22px;
+  height: 22px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}

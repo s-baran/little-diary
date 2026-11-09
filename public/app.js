@@ -1036,6 +1036,11 @@ function renderMeds() {
   renderMedTiles(now);
 
   const list = $('medList');
+  /* Liste budujemy od zera, wiec odsloniety wiersz przestaje istniec.
+     Stan gestu zerujemy TU, zanim zniknie element — inaczej zostalaby
+     referencja do wyrzuconego <li>. */
+  rowOpen = null;
+  rowDrag = null;
   list.textContent = '';
   const meds = allMeds().slice().reverse();
 
@@ -1070,6 +1075,8 @@ function renderMeds() {
 
     const li = document.createElement('li');
     li.dataset.medId = m.id;
+    // Wiersz Historii podan przesuwa sie w bok — patrz sekcja „gest na wierszu”.
+    li.className = 'swipe-row';
 
     const pill = document.createElement('div');
     pill.className = 'pill med';
@@ -1093,7 +1100,15 @@ function renderMeds() {
     when.textContent = fmtTime(m.given);
 
     box.append(title, meta);
-    li.append(pill, box, when);
+
+    /* Tresc wiersza siedzi w osobnej warstwie, ktora jedzie za palcem.
+       Przyciski leza pod nia i wyjezdzaja od tej krawedzi, od ktorej
+       powierzchnia sie odsunela. */
+    const face = document.createElement('div');
+    face.className = 'row-face';
+    face.append(pill, box, when);
+
+    li.append(rowActionBtn('edit'), rowActionBtn('del'), face);
     list.append(li);
   }
 }
@@ -1668,6 +1683,150 @@ function deleteMedSheet() {
   if (!editingMed) return closeMedSheet();
   act('med', 'Usunięto podanie', { ...state.meds[editingMed], deleted: true });
   closeMedSheet();
+}
+
+// ---------- gest na wierszu „Historii podań” ----------
+
+/* Wiersz Historii podan przesuwa sie w bok i odslania przycisk:
+   w lewo — kosz (usuniecie), w prawo — olowek (edycja). Akcja odpala sie
+   dopiero po tapnieciu w odsloniety przycisk, wiec kasowanie jest
+   swiadomym, drugim ruchem i nie potrzebuje natywnego `confirm()`.
+
+   Jedna sciezka na Pointer Events: ten sam kod obsluguje palec na
+   telefonie i mysz na komputerze.
+
+   Zgranie z gestem zakladek (ten chodzi na Touch Events na `document`):
+   handler `touchstart` pomija start na `.swipe-row`, wiec ten sam dotyk
+   nigdy nie jedzie oboma gestami naraz. Pionowe przewijanie listy
+   zostaje przegladarce przez `touch-action: pan-y` na wierszu; gdy
+   przegladarka przejmie przewijanie, dostajemy `pointercancel`
+   i gest wierszowy sam sie wycofuje. */
+
+/* Szerokosc przycisku: 80 px to pewny cel dla kciuka (zalecane minimum
+   to ~48 px), a wiersz dalej nie wyglada na rozjechany. Prog odsloniecia
+   nieco pod polowa przycisku — krotsze szarpniecie wraca sprezyscie. */
+const ROW_ACT_W = 80;
+const ROW_OPEN_AT = 36;
+const ROW_LOCK = 10;     // px, tyle co SWIPE_LOCK — po tym rozstrzygamy kierunek
+const ROW_RATIO = 1.2;   // poziom musi przewazyc nad pionem, tak jak przy zakladkach
+
+let rowDrag = null;          // trwajacy gest
+let rowOpen = null;          // { li, off } — jedyny odsloniety wiersz
+let rowSwallowClick = false; // po przeciagnieciu nie otwieramy panelu
+
+// Olowek i kosz: inline SVG, tak samo jak ikony osi czasu. Kolor z `currentColor`.
+function rowIcon(kind) {
+  const svg = svgIcon('row-act-icon');
+  if (kind === 'del') {
+    svg.append(
+      svgEl('path', { d: 'M4 7h16' }),
+      svgEl('path', { d: 'M10 7V4.5h4V7' }),
+      svgEl('path', { d: 'M6 7l1 13h10l1-13' }),
+      svgEl('line', { x1: 10.5, y1: 10.5, x2: 10.5, y2: 17 }),
+      svgEl('line', { x1: 13.5, y1: 10.5, x2: 13.5, y2: 17 })
+    );
+  } else {
+    svg.append(
+      svgEl('path', { d: 'M4 20l4-1 11-11-3-3-11 11z' }),
+      svgEl('line', { x1: 15, y1: 6, x2: 18, y2: 9 })
+    );
+  }
+  return svg;
+}
+
+function rowActionBtn(kind) {
+  const b = document.createElement('button');
+  b.type = 'button';
+  b.className = 'row-act ' + kind;
+  b.dataset.rowAct = kind;
+  b.setAttribute('aria-label', kind === 'del' ? 'Usuń podanie' : 'Edytuj podanie');
+  b.append(rowIcon(kind));
+  return b;
+}
+
+function setRowFace(li, off, animate) {
+  const face = li.querySelector('.row-face');
+  if (!face) return;
+  face.classList.toggle('row-anim', !!animate && !reducedMotion());
+  face.style.transform = off ? 'translate3d(' + off + 'px,0,0)' : '';
+}
+
+// Jeden odsloniety wiersz naraz — kazde otwarcie zamyka poprzedni.
+function closeRow(animate) {
+  const o = rowOpen;
+  if (!o) return;
+  rowOpen = null;
+  if (o.li.isConnected) setRowFace(o.li, 0, animate);
+}
+
+function endRowDrag(commit) {
+  const d = rowDrag;
+  rowDrag = null;
+  if (!d || !d.locked) return;
+  const off = d.off || 0;
+  const open = commit && Math.abs(off) > ROW_OPEN_AT;
+  const target = open ? Math.sign(off) * ROW_ACT_W : 0;
+  rowOpen = open ? { li: d.li, off: target } : null;
+  setRowFace(d.li, target, true);
+}
+
+$('medList').addEventListener('pointerdown', (ev) => {
+  if (ev.button > 0) return;                      // tylko lewy przycisk myszy
+  if (ev.target.closest('.row-act')) return;      // tapniecie w odsloniety przycisk
+  const li = ev.target.closest('li.swipe-row');
+  if (rowOpen && (!li || rowOpen.li !== li)) closeRow(true);
+  if (!li) return;
+  rowSwallowClick = false;
+  rowDrag = {
+    li, pid: ev.pointerId, locked: false,
+    x: ev.clientX, y: ev.clientY,
+    from: rowOpen && rowOpen.li === li ? rowOpen.off : 0,
+  };
+});
+
+$('medList').addEventListener('pointermove', (ev) => {
+  const d = rowDrag;
+  if (!d || ev.pointerId !== d.pid) return;
+  const dx = ev.clientX - d.x;
+  const dy = ev.clientY - d.y;
+
+  if (!d.locked) {
+    if (Math.abs(dx) < ROW_LOCK && Math.abs(dy) < ROW_LOCK) return;
+    // Pion to zwykle przewijanie listy — gest sie wylacza i nie rusza wiersza.
+    if (Math.abs(dx) < Math.abs(dy) * ROW_RATIO) { rowDrag = null; return; }
+    d.locked = true;
+    rowSwallowClick = true;
+    // Przechwycenie wskaznika: palec/mysz moze zjechac z wiersza, a ruch dalej leci do nas.
+    try { d.li.setPointerCapture(d.pid); } catch (e) { /* brak wsparcia — nic nie szkodzi */ }
+  }
+  ev.preventDefault();   // poziomy gest — zadnego przewijania ani zaznaczania
+  d.off = Math.max(-ROW_ACT_W, Math.min(ROW_ACT_W, d.from + dx));
+  setRowFace(d.li, d.off, false);
+}, { passive: false });
+
+$('medList').addEventListener('pointerup', () => endRowDrag(true));
+$('medList').addEventListener('pointercancel', () => endRowDrag(false));
+
+// Tapniecie poza lista zamyka odsloniety wiersz (pasek zakladek, panel, tlo).
+document.addEventListener('pointerdown', (ev) => {
+  if (rowOpen && !ev.target.closest('#medList')) closeRow(true);
+}, true);
+
+// Przewiniecie strony tez go zamyka — inaczej zostalby odsloniety poza ekranem.
+window.addEventListener('scroll', () => closeRow(false), { passive: true });
+
+function runRowAction(btn) {
+  const li = btn.closest('li[data-med-id]');
+  if (!li) return;
+  const id = li.dataset.medId;
+  closeRow(false);
+  if (btn.dataset.rowAct === 'del') {
+    const m = state.meds[id];
+    // Ten sam przeplyw co „Usun” w panelu: miekkie usuniecie, toast i „Cofnij”.
+    if (m) act('med', 'Usunięto podanie', { ...m, deleted: true });
+  } else {
+    openMedSheet(id);
+  }
 }
 
 // ---------- podsumowanie dla lekarza ----------
@@ -2379,8 +2538,15 @@ $('medButtons').addEventListener('click', (ev) => {
 });
 
 $('medList').addEventListener('click', (ev) => {
+  const btn = ev.target.closest('.row-act');
+  if (btn) { runRowAction(btn); return; }
+  /* Po przeciagnieciu nie otwieramy panelu — klikniecie bez ruchu
+     dziala jak dotad. */
+  if (rowSwallowClick) { rowSwallowClick = false; return; }
   const li = ev.target.closest('li[data-med-id]');
-  if (li) openMedSheet(li.dataset.medId);
+  if (!li) return;
+  closeRow(false);
+  openMedSheet(li.dataset.medId);
 });
 
 $('medCancel').addEventListener('click', closeMedSheet);
@@ -2485,6 +2651,7 @@ const curHiddenTabs = () => hiddenTabsFor(curChildId());
 const visibleTabs = () => VIEWS.filter((v) => !curHiddenTabs().includes(v));
 
 function activateTab(view) {
+  closeRow(false);
   for (const b of document.querySelectorAll('.tabs button')) {
     b.classList.toggle('active', b.dataset.view === view);
   }
@@ -2649,7 +2816,9 @@ document.addEventListener('touchstart', (ev) => {
   const t = ev.touches[0];
   if (t.clientX < SWIPE_EDGE || t.clientX > window.innerWidth - SWIPE_EDGE) return;
   // Nagłówek ma własny gest (pionowy, zmiana osoby) — patrz niżej.
-  if (ev.target.closest('input, select, textarea, .sheet, .tabs, .topbar')) return;
+  /* `.swipe-row` (wiersz Historii podan) ma wlasny gest na Pointer Events
+     i pierwszenstwo: start na wierszu nie przelacza zakladki. */
+  if (ev.target.closest('input, select, textarea, .sheet, .tabs, .topbar, .swipe-row')) return;
   const view = activeView();
   if (!view) return;
   swipe = { x: t.clientX, y: t.clientY, view, cur: $('view-' + view), locked: false,
