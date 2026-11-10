@@ -1881,7 +1881,20 @@ function endRowDrag(commit) {
   if (!d || !d.locked) return;
   const off = d.off || 0;
   const open = commit && Math.abs(off) > ROW_OPEN_AT;
-  const target = open ? Math.sign(off) * ROW_ACT_W : 0;
+
+  /* Dwa kierunki, dwa zachowania — celowo niesymetryczne. Przesuniecie
+     w PRAWO od razu otwiera edycje: pomylka nic nie kosztuje, bo panel
+     da sie zamknac. Przesuniecie w LEWO tylko odslania kosz i kasuje
+     dopiero po tapnieciu w niego, bo usuniecie ma byc swiadome. */
+  if (open && off > 0) {
+    rowOpen = null;
+    setRowFace(d.li, 0, true);
+    const id = d.li.dataset.medId;
+    if (id) openMedSheet(id);
+    return;
+  }
+
+  const target = open ? -ROW_ACT_W : 0;
   rowOpen = open ? { li: d.li, off: target } : null;
   setRowFace(d.li, target, true);
 }
