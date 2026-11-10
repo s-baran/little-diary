@@ -666,6 +666,26 @@ body.sleeping .toggle { background: var(--awake); }
   color: var(--muted);
 }
 
+/* ---------- szczegóły leku ---------- */
+
+/* Panel korzysta z układu podsumowania (`.doc-box`, `.doc-body`), więc tutaj
+   zostaje tylko nagłówek z kolorem leku. Palety nie dokładamy — kolor idzie
+   inline, ten sam co pasek w historii i na kafelku. */
+.med-info-head { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.med-info-head h3 { margin: 0; overflow-wrap: anywhere; }
+
+.med-info-dot {
+  flex: 0 0 auto;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--muted);
+}
+
+/* Ten panel nie ma przyklejonego rzędu przycisków, który w pozostałych
+   arkuszach nosi dolny padding — więc dokłada go sama treść. */
+#medInfoSheet .doc-body { margin-bottom: calc(10px + env(safe-area-inset-bottom)); }
+
 /* ---------- dymek z dokładną datą ---------- */
 
 .toast {

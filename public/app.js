@@ -631,6 +631,8 @@ function render() {
   renderSick();
   renderMeds();
   renderDays();
+  // Otwarty panel leku zostaje otwarty — odświeża mu się tylko treść.
+  if (medInfoKey) renderMedInfo();
 }
 
 /* Pusty zegar nie dostaje atrapy w stylu „--:--” ani samotnej kreski —
@@ -2049,6 +2051,179 @@ async function copyDoctor() {
   }
 }
 
+// ---------- szczegóły leku ----------
+
+/* Panel dotyczy LEKU, nie pojedynczej dawki — tapnięcie w wiersz „Historii
+   podań” otwiera właśnie to. Edycja konkretnej dawki nie znika: siedzi pod
+   ołówkiem, który odsłania gest na wierszu, oraz pod pozycjami historii
+   wewnątrz tego panelu.
+
+   Kuracja to ciąg podań tego leku, w którym przerwa nie przekracza
+   `EPISODE_GAP` — ta sama stała i ta sama arytmetyka dni co w podsumowaniu
+   dla lekarza, żeby „dzień kuracji” nie rozjechał się z „dniem choroby”.
+
+   Panel pokazuje wyłącznie wyliczenia z zapisanych faktów. Żadnych
+   podpowiedzi, kiedy wolno podać kolejną dawkę — patrz README. */
+
+let medInfoKey = null;   // medKey otwartego leku albo null
+
+const liczPodania = (n) => n + ' ' + odmiana(n, 'podanie', 'podania', 'podań');
+
+function medInfo(key) {
+  const all = allMeds().filter((m) => medKey(m) === key);
+  if (!all.length) return null;
+
+  // Bieżąca kuracja: ostatni ciąg podań bez dłuższej przerwy.
+  let i = all.length - 1;
+  while (i > 0 && all[i].given - all[i - 1].given <= EPISODE_GAP) i--;
+  const course = all.slice(i);
+  const last = all[all.length - 1];
+  const from = startOfDay(course[0].given);
+
+  /* Kuracja jest bieżąca, dopóki od ostatniej dawki nie minęła przerwa,
+     która ją kończy. Potem jej długość liczymy do ostatniej dawki, nie do
+     dziś — inaczej jedno podanie z września wyszłoby jako 50. dzień. */
+  const ongoing = Date.now() - last.given <= EPISODE_GAP;
+  const koniec = ongoing ? startOfDay(Date.now()) : startOfDay(last.given);
+  const dni = Math.round((koniec - from) / DAY) + 1;
+
+  /* Średni odstęp to rozstrzał kuracji podzielony na liczbę przerw —
+     z definicji średnia z odstępów między kolejnymi dawkami. */
+  const avg = course.length > 1
+    ? (course[course.length - 1].given - course[0].given) / (course.length - 1)
+    : null;
+
+  // Pisownia z NAJNOWSZEGO podania, tak samo jak na kafelkach i w historii.
+  return { key, all, course, last, from, dni, ongoing, avg,
+           name: labelOfMed(last), color: medColorOfKey(key) };
+}
+
+function renderMedInfo() {
+  const info = medInfoKey ? medInfo(medInfoKey) : null;
+  // Skasowanie ostatniego podania zabiera lekowi rację bytu — panel się zamyka.
+  if (!info) { closeMedInfoSheet(); return; }
+
+  const now = Date.now();
+  const body = $('medInfoBody');
+  /* render() leci co minutę i po każdej synchronizacji. Podmieniamy tylko
+     treść wnętrza (panel zostaje odsłonięty, bez animacji) i oddajemy
+     pozycję przewijania, żeby lista pod palcem nie skakała. */
+  const scroll = body.scrollTop;
+  body.textContent = '';
+
+  $('medInfoTitle').textContent = info.name;
+  $('medInfoDot').style.background = info.color;
+
+  const head = document.createElement('div');
+  head.className = 'doc-head';
+  const h = document.createElement('div');
+  h.className = 'doc-day-count';
+  const sub = document.createElement('div');
+  sub.className = 'doc-sub';
+
+  const dzien = new Date(info.from);
+  // Szyk „od 5 listopada (środa)” — jak w podsumowaniu dla lekarza.
+  const dataOd = dzien.toLocaleDateString('pl-PL', { day: 'numeric', month: 'long' });
+  const dniaTyg = dzien.toLocaleDateString('pl-PL', { weekday: 'long' });
+
+  if (info.ongoing) {
+    h.textContent = info.dni + '. dzień kuracji';
+    sub.textContent = 'od ' + dataOd + ' (' + dniaTyg + ')';
+  } else {
+    h.textContent = 'Ostatnia kuracja: ' + odmianaDni(info.dni);
+    sub.textContent = info.dni === 1
+      ? dataOd + ' (' + dniaTyg + ')'
+      : 'od ' + dataOd + ' do ' +
+        new Date(info.last.given).toLocaleDateString('pl-PL', { day: 'numeric', month: 'long' });
+  }
+  head.append(h, sub);
+  body.append(head);
+
+  const fakty = document.createElement('ul');
+  fakty.className = 'doc-facts';
+  const fakt = (etykieta, tresc) => {
+    const li = document.createElement('li');
+    const b = document.createElement('b');
+    b.textContent = etykieta;
+    const span = document.createElement('span');
+    span.textContent = tresc;
+    li.append(b, span);
+    fakty.append(li);
+  };
+
+  fakt('Podania', liczPodania(info.course.length) +
+    (info.all.length > info.course.length ? ' · łącznie ' + info.all.length : ''));
+  // Przy jednej dawce nie ma czego średniować — wiersz wtedy nie powstaje.
+  if (info.avg != null) fakt('Odstęp', 'średnio ' + fmtGap(info.avg));
+  // Powyżej 5 dni fmtAgo samo zwraca datę — nie dublujemy jej w podpisie.
+  fakt('Ostatnie',
+    (showsRelative(info.last.given, now) ? fmtAgo(info.last.given, now) + ' · ' : '') +
+    describeDay(info.last.given, now) + ' o ' + fmtTime(info.last.given));
+  body.append(fakty);
+
+  const tytul = document.createElement('h4');
+  tytul.className = 'sheet-sub';
+  tytul.textContent = 'Historia podań';
+  body.append(tytul);
+
+  const list = document.createElement('ul');
+  list.className = 'list';
+  let lastDay = null;
+
+  for (let i = info.all.length - 1; i >= 0; i--) {
+    const m = info.all[i];
+    const day = startOfDay(m.given);
+    if (day !== lastDay) {
+      lastDay = day;
+      const sep = document.createElement('li');
+      sep.className = 'day-sep';
+      sep.textContent = describeDay(m.given, now) + ' · ' +
+        new Date(m.given).toLocaleDateString('pl-PL', { day: 'numeric', month: 'long' });
+      list.append(sep);
+    }
+
+    const li = document.createElement('li');
+    li.dataset.medId = m.id;
+
+    const pill = document.createElement('div');
+    pill.className = 'pill med';
+    pill.style.background = info.color;
+
+    const box = document.createElement('div');
+    box.className = 'entry';
+    const title = document.createElement('div');
+    title.className = 'entry-time';
+    title.textContent = fmtTime(m.given);
+    const meta = document.createElement('div');
+    meta.className = 'entry-meta';
+    // `info.all` to już same podania tego leku, więc poprzednik jest wprost obok.
+    meta.textContent = i > 0
+      ? fmtGap(m.given - info.all[i - 1].given) + ' po poprzedniej dawce'
+      : 'pierwsza dawka';
+    box.append(title, meta);
+
+    li.append(pill, box);
+    list.append(li);
+  }
+  body.append(list);
+
+  body.scrollTop = scroll;
+}
+
+function openMedInfoSheet(key) {
+  // Bez ani jednego podania nie ma o czym mowić — panel się nie otwiera.
+  if (!key || !medInfo(key)) return;
+  medInfoKey = key;
+  renderMedInfo();
+  $('medInfoSheet').classList.remove('hidden');
+  $('medInfoBody').scrollTop = 0;
+}
+
+function closeMedInfoSheet() {
+  medInfoKey = null;
+  $('medInfoSheet').classList.add('hidden');
+}
+
 // ---------- szybki pomiar temperatury ----------
 
 let tempPrefill = null;
@@ -2557,7 +2732,21 @@ $('medList').addEventListener('click', (ev) => {
   const li = ev.target.closest('li[data-med-id]');
   if (!li) return;
   closeRow(false);
-  openMedSheet(li.dataset.medId);
+  /* Tapniecie w wiersz otwiera szczegoly LEKU. Edycja tej konkretnej dawki
+     jest pod olowkiem odslanianym gestem — po to ten gest powstal. */
+  const m = state.meds[li.dataset.medId];
+  if (m) openMedInfoSheet(medKey(m));
+});
+
+$('medInfoClose').addEventListener('click', closeMedInfoSheet);
+$('medInfoSheet').addEventListener('click', (ev) => {
+  if (ev.target.id === 'medInfoSheet') closeMedInfoSheet();
+});
+
+// Pozycja w historii wewnatrz panelu — edycja (i usuniecie) tej dawki.
+$('medInfoBody').addEventListener('click', (ev) => {
+  const li = ev.target.closest('li[data-med-id]');
+  if (li) openMedSheet(li.dataset.medId);
 });
 
 $('medCancel').addEventListener('click', closeMedSheet);
