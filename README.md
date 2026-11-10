@@ -66,6 +66,20 @@ suggestions(child TEXT, field TEXT, key TEXT, name TEXT, uses INTEGER, last_used
 
 Każda tabela ma **własny licznik `rev`**, więc dopisywanie kolejnych rodzajów zapisów nie rusza numeracji już istniejących.
 
+### Notatka o leku
+
+Zalecenie lekarza przypisane do **leku**, nie do dawki — „2×1, 5 ml do oka”. Jedna notatka na parę (osoba, lek), edytowalna, bez historii wersji. Widać ją **wyłącznie** w panelu szczegółów leku; na kafelkach i w podsumowaniu dla pediatry jej nie ma, bo to zapis cudzej decyzji, a nie fakt z przebiegu choroby.
+
+```
+med_notes(id TEXT PK, child TEXT, med_key TEXT, note TEXT, deleted INTEGER, rev INTEGER)  UNIQUE(child, med_key)
+```
+
+`med_key` to to samo `medKey(m)` co w kliencie: dla presetów sam `kind`, dla reszty `other:` + nazwa małymi literami.
+
+`id` jest **wyliczany** z pary jako `child + '|' + med_key`, a nie losowany na telefonie — i liczy go serwer, ignorując `id` przysłane w żądaniu. Losowy identyfikator znaczyłby, że dwa telefony edytujące tę samą notatkę robią dwa wiersze i jedna z wersji po cichu znika z ekranu. Przy wyliczanym kluczu oba trafiają w ten sam wiersz, a o tym, która wersja zostaje, rozstrzyga serwerowy licznik `rev` — ostatni zapis wygrywa, jak w każdej innej tabeli. Unikalny indeks na parze jest pasem bezpieczeństwa, gdyby `id` kiedyś policzono inaczej.
+
+Pole edycji siedzi w **osobnym panelu**, nie we wnętrzu panelu leku: tamto jest przebudowywane przy każdym renderze (co minutę i po synchronizacji), więc pole wpisane w nie znikałoby w połowie zdania.
+
 ### Czas względny
 
 „Ile temu” ma trzy progi: do doby godziny i minuty, do 5 dni pełne dni, powyżej data z godziną. Bez tego ekran po tygodniu przerwy pokazywał `747h temu`. Tykający zegar w nagłówkach żyje tylko w obrębie doby — dalej ustępuje miejsca dacie ostatniego wpisu. Stuknięcie w podpis z czasem względnym pokazuje dokładną datę w znikającym dymku; kliknięcie jest przechwytywane, żeby nie uruchomiło akcji przycisku pod spodem.
@@ -79,10 +93,13 @@ Ukrywanie kart siedzi w `localStorage` pod osobnym kluczem `sen.ui` i **nie jest
 Jeden endpoint `POST /api/sync` robi wszystko: przyjmuje zmiany i zwraca wszystko, co przyrosło od podanej rewizji.
 
 ```json
-{ "since": 42, "changes": [], "medsSince": 7, "medsChanges": [], "sympSince": 3, "sympChanges": [] }
+{ "since": 42, "changes": [], "medsSince": 7, "medsChanges": [], "sympSince": 3, "sympChanges": [],
+  "kidsSince": 3, "kidsChanges": [], "medNotesSince": 2, "medNotesChanges": [] }
 ```
 
-Wszystkie trzy rodzaje zapisują się w **jednej transakcji** — odrzucenie jednego wpisu cofa całą paczkę. Inaczej telefon uznałby część kolejki za wysłaną, choć nie trafiła do bazy.
+Wszystkie rodzaje zapisują się w **jednej transakcji** — odrzucenie jednego wpisu cofa całą paczkę. Inaczej telefon uznałby część kolejki za wysłaną, choć nie trafiła do bazy.
+
+Brak pola w żądaniu znaczy „nic nie przysłałem i nic nie wiem o tej kolekcji”: kursor spada na `0`, lista zmian na pustą. Dzięki temu telefon ze starszą wersją apki działa dokładnie jak dotąd — po prostu bez tej kolekcji — i nie kasuje przy okazji danych, o których nie wie. Tak samo w drugą stronę: klient czyta z odpowiedzi tylko te pola, które faktycznie przyszły.
 
 Kliknięcie **najpierw** zapisuje się w `localStorage` i trafia do kolejki `pending`, a dopiero potem leci na serwer. W pokoju dziecka bywa słaby zasięg, a moment zaśnięcia to jedyna rzecz, której nie da się odtworzyć później. Po powrocie sieci kolejka sama się opróżnia. Odpytywanie co 15 s i przy każdym powrocie na ekran.
 

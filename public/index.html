@@ -186,6 +186,25 @@
   </div>
 </div>
 
+<!-- Notatka o leku: osobny panel, bo wnętrze panelu leku jest przebudowywane
+     przy każdym renderze i pole edycji by w nim nie przetrwało. -->
+<div id="medNoteSheet" class="sheet hidden">
+  <div class="sheet-box">
+    <h3 id="medNoteTitle">Notatka</h3>
+    <label>Zalecenie
+      <textarea id="medNoteText" rows="5" maxlength="500" autocomplete="off"
+                placeholder="np. 2×1, 5 ml do oka"></textarea>
+    </label>
+    <p class="hint">Zapis tego, co zalecił lekarz. Apka nic z tego nie liczy.</p>
+    <p class="err" id="medNoteErr"></p>
+    <div class="sheet-actions">
+      <button class="danger hidden" id="medNoteDelete">Usuń</button>
+      <button class="ghost" id="medNoteCancel">Anuluj</button>
+      <button class="primary" id="medNoteSave">Zapisz</button>
+    </div>
+  </div>
+</div>
+
 <div id="menuSheet" class="sheet hidden">
   <div class="sheet-box">
     <h3>Ustawienia</h3>

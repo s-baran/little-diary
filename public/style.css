@@ -686,6 +686,45 @@ body.sleeping .toggle { background: var(--awake); }
    arkuszach nosi dolny padding — więc dokłada go sama treść. */
 #medInfoSheet .doc-body { margin-bottom: calc(10px + env(safe-area-inset-bottom)); }
 
+/* ---------- notatka o leku ---------- */
+
+/* `pre-wrap` zachowuje łamanie linii wpisane przez użytkownika — notatka
+   od lekarza to często lista, nie jedno zdanie. */
+.med-note {
+  padding: 12px 14px;
+  font-size: 15px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--text);
+  background: var(--bg-card);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+
+/* Przycisk pod notatką (albo sam, gdy notatki nie ma) — `.link-btn` jest
+   wyrównany do tekstu, więc dostaje tylko odstęp. */
+#medNoteEdit { margin-top: 8px; }
+
+/* Panel notatki otwiera się NAD panelem leku, który jest pełnoekranowy —
+   bez tego siedziałby pod nim. */
+#medNoteSheet { z-index: 50; }
+
+.sheet-box textarea {
+  display: block;
+  width: 100%;
+  margin-top: 6px;
+  padding: 12px 14px;
+  font-family: inherit;
+  font-size: 17px;
+  line-height: 1.4;
+  resize: vertical;
+  color: var(--text);
+  background: var(--bg-card);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+
 /* ---------- dymek z dokładną datą ---------- */
 
 .toast {

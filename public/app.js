@@ -7,6 +7,9 @@
    - objaw {id, at, kind, name, value|null, note, deleted} — punkt w czasie,
            `value` tylko dla gorączki (°C)
 
+   Osobno notatka o leku {id, medKey, note, deleted} — nie zdarzenie, a
+   jedno zalecenie na parę (osoba, lek); patrz sekcja „notatka o leku”.
+
    Serwer jest źródłem prawdy, ale każda zmiana ląduje najpierw lokalnie
    i trafia do kolejki `pending` — dzięki temu kliknięcie działa też
    w pokoju bez zasięgu i dosynchronizuje się później.
@@ -24,6 +27,7 @@ let state = {
   medsRev: 0, meds: {}, medsPending: {},
   sympRev: 0, symptoms: {}, sympPending: {},
   kidsRev: 0, kids: {}, kidsPending: {},
+  medNotesRev: 0, medNotes: {}, medNotesPending: {},
 };
 let editing = null;      // id edytowanego wpisu snu albo null (nowy)
 let editingMed = null;   // id edytowanego leku albo null (nowe podanie)
@@ -51,6 +55,9 @@ function load() {
         kidsRev: parsed.kidsRev || 0,
         kids: parsed.kids || {},
         kidsPending: parsed.kidsPending || {},
+        medNotesRev: parsed.medNotesRev || 0,
+        medNotes: parsed.medNotes || {},
+        medNotesPending: parsed.medNotesPending || {},
       };
     }
   } catch {
@@ -256,6 +263,7 @@ const COLLECTIONS = {
   sleep: { store: () => state.events, write: (o) => commit(o) },
   med: { store: () => state.meds, write: (o) => commitMed(o) },
   symp: { store: () => state.symptoms, write: (o) => commitSymptom(o) },
+  medNote: { store: () => state.medNotes, write: (o) => commitMedNote(o) },
 };
 
 function act(kind, label, obj) {
@@ -462,6 +470,54 @@ function medColorOfKey(key) {
   return medColorMap().get(key) || medPaletteColor(0);
 }
 
+// ---------- notatka o leku ----------
+
+/* ------------------------------------------------------------------
+   Notatka to zapis tego, co zalecił lekarz („2×1, 5 ml do oka”) —
+   NIE podpowiedź apki. Należy do pary (osoba, lek): Floxal pierwszego dziecka ma
+   inną notatkę niż Floxal drugiego dziecka. Jedna notatka na lek,
+   edytowalna, bez historii wersji.
+
+   `id` jest WYLICZANY z pary, a nie losowany — dokładnie tak samo jak na
+   serwerze (`medNoteId`). Dzięki temu dwa telefony edytujące tę samą
+   notatkę trafiają w ten sam wiersz, a nie robią dwóch; kolejność
+   rozstrzyga serwerowy licznik `rev`, jak w pozostałych tabelach.
+   ------------------------------------------------------------------ */
+const MED_NOTE_MAX = 500;
+
+const medNoteId = (key, child) => (child || curChildId()) + '|' + key;
+
+// Notatka bieżącej osoby dla danego leku; `deleted` traktujemy jak brak.
+function medNoteOf(key) {
+  const n = state.medNotes[medNoteId(key)];
+  return n && !n.deleted && n.note ? n : null;
+}
+
+function commitMedNote(n) {
+  state.medNotes[n.id] = n;
+  state.medNotesPending[n.id] = n;
+  save();
+  render();
+  sync();
+}
+
+// `act()` daje dymek z „Cofnij” tak samo jak przy każdym innym zapisie.
+function saveMedNote(key, text) {
+  const child = curChildId();
+  const note = String(text || '').trim().slice(0, MED_NOTE_MAX);
+  // Wyczyszczone pole znaczy to samo co usunięcie — bez pustego wiersza.
+  act('medNote', note ? 'Zapisano notatkę' : 'Usunięto notatkę',
+    { id: medNoteId(key, child), child, medKey: key, note, deleted: !note });
+}
+
+// Usunięcie jest miękkie, jak wszędzie w tej apce — inaczej wróciłoby
+// z drugiego telefonu przy najbliższej synchronizacji.
+function deleteMedNote(key) {
+  const child = curChildId();
+  act('medNote', 'Usunięto notatkę',
+    { id: medNoteId(key, child), child, medKey: key, note: '', deleted: true });
+}
+
 // ---------- objawy ----------
 
 // Kolejność decyduje o układzie przycisków — najczęstsze najwyżej.
@@ -530,7 +586,10 @@ async function sync() {
   const sentMeds = Object.values(state.medsPending);
   const sentSymp = Object.values(state.sympPending);
   const sentKids = Object.values(state.kidsPending);
-  if (sent.length || sentMeds.length || sentSymp.length || sentKids.length) setDot('busy');
+  const sentMedNotes = Object.values(state.medNotesPending);
+  if (sent.length || sentMeds.length || sentSymp.length || sentKids.length || sentMedNotes.length) {
+    setDot('busy');
+  }
 
   try {
     const res = await fetch('api/sync', {
@@ -545,6 +604,8 @@ async function sync() {
         sympChanges: sentSymp,
         kidsSince: state.kidsRev,
         kidsChanges: sentKids,
+        medNotesSince: state.medNotesRev,
+        medNotesChanges: sentMedNotes,
       }),
     });
 
@@ -578,6 +639,12 @@ async function sync() {
         delete state.kidsPending[k.id];
       }
     }
+    for (const n of sentMedNotes) {
+      if (state.medNotesPending[n.id] &&
+          JSON.stringify(state.medNotesPending[n.id]) === JSON.stringify(n)) {
+        delete state.medNotesPending[n.id];
+      }
+    }
     for (const e of data.events) state.events[e.id] = e;
     state.rev = data.rev;
     // Starszy serwer nie odeśle tych pól — wtedy zostawiamy stan bez zmian.
@@ -587,6 +654,8 @@ async function sync() {
     if (Number.isFinite(data.sympRev)) state.sympRev = data.sympRev;
     if (Array.isArray(data.kids)) for (const k of data.kids) state.kids[k.id] = k;
     if (Number.isFinite(data.kidsRev)) state.kidsRev = data.kidsRev;
+    if (Array.isArray(data.medNotes)) for (const n of data.medNotes) state.medNotes[n.id] = n;
+    if (Number.isFinite(data.medNotesRev)) state.medNotesRev = data.medNotesRev;
 
     lastError = null;
     setDot('ok');
@@ -2161,6 +2230,36 @@ function renderMedInfo() {
     describeDay(info.last.given, now) + ' o ' + fmtTime(info.last.given));
   body.append(fakty);
 
+  /* Notatka od lekarza. Jest TYLKO tutaj — nie na kafelkach, nie
+     w podsumowaniu dla lekarza i nie w panelu edycji dawki. Pusta notatka
+     to jeden nienachalny przycisk, a nie ramka z pustym miejscem. */
+  const notatka = medNoteOf(info.key);
+  const notTytul = document.createElement('h4');
+  notTytul.className = 'sheet-sub';
+  notTytul.textContent = 'Notatka';
+  body.append(notTytul);
+
+  if (notatka) {
+    const box = document.createElement('div');
+    box.className = 'med-note';
+    // Łamanie linii zachowuje CSS (`white-space: pre-wrap`), więc wystarczy
+    // czysty tekst — żadnego wstawiania <br> w HTML.
+    box.textContent = notatka.note;
+    const edit = document.createElement('button');
+    edit.type = 'button';
+    edit.className = 'link-btn';
+    edit.id = 'medNoteEdit';
+    edit.textContent = 'Edytuj notatkę';
+    body.append(box, edit);
+  } else {
+    const add = document.createElement('button');
+    add.type = 'button';
+    add.className = 'link-btn';
+    add.id = 'medNoteEdit';
+    add.textContent = '+ Dodaj notatkę';
+    body.append(add);
+  }
+
   const tytul = document.createElement('h4');
   tytul.className = 'sheet-sub';
   tytul.textContent = 'Historia podań';
@@ -2222,6 +2321,45 @@ function openMedInfoSheet(key) {
 function closeMedInfoSheet() {
   medInfoKey = null;
   $('medInfoSheet').classList.add('hidden');
+}
+
+/* ------------------------------------------------------------------
+   Edycja notatki siedzi w OSOBNYM panelu `.sheet`, a nie w polu wstawionym
+   do `medInfoBody`. To celowe: wnętrze panelu leku jest przebudowywane przy
+   każdym `render()` (co minutę i po każdej synchronizacji), więc pole
+   wpisane w nie zniknęłoby użytkownikowi spod palca w połowie zdania.
+   Osobny panel żyje poza przebudowywanym drzewem i nic go nie rusza.
+   ------------------------------------------------------------------ */
+let medNoteKey = null;   // medKey edytowanej notatki albo null
+
+function openMedNoteSheet(key) {
+  if (!key) return;
+  medNoteKey = key;
+  const cur = medNoteOf(key);
+  const info = medInfo(key);
+  $('medNoteTitle').textContent = info ? 'Notatka — ' + info.name : 'Notatka';
+  $('medNoteText').value = cur ? cur.note : '';
+  $('medNoteErr').textContent = '';
+  $('medNoteDelete').classList.toggle('hidden', !cur);
+  $('medNoteSheet').classList.remove('hidden');
+  setTimeout(() => $('medNoteText').focus(), 50);
+}
+
+const closeMedNoteSheet = () => {
+  $('medNoteSheet').classList.add('hidden');
+  medNoteKey = null;
+};
+
+function saveMedNoteSheet() {
+  if (!medNoteKey) return closeMedNoteSheet();
+  saveMedNote(medNoteKey, $('medNoteText').value);
+  closeMedNoteSheet();
+}
+
+function deleteMedNoteSheet() {
+  if (!medNoteKey) return closeMedNoteSheet();
+  deleteMedNote(medNoteKey);
+  closeMedNoteSheet();
 }
 
 // ---------- szybki pomiar temperatury ----------
@@ -2743,10 +2881,20 @@ $('medInfoSheet').addEventListener('click', (ev) => {
   if (ev.target.id === 'medInfoSheet') closeMedInfoSheet();
 });
 
-// Pozycja w historii wewnatrz panelu — edycja (i usuniecie) tej dawki.
+/* Delegacja, bo wnetrze panelu jest odbudowywane przy kazdym renderze:
+   pozycja w historii otwiera edycje TEJ dawki, a przycisk notatki —
+   panel notatki o leku. */
 $('medInfoBody').addEventListener('click', (ev) => {
+  if (ev.target.closest('#medNoteEdit')) return openMedNoteSheet(medInfoKey);
   const li = ev.target.closest('li[data-med-id]');
   if (li) openMedSheet(li.dataset.medId);
+});
+
+$('medNoteCancel').addEventListener('click', closeMedNoteSheet);
+$('medNoteSave').addEventListener('click', saveMedNoteSheet);
+$('medNoteDelete').addEventListener('click', deleteMedNoteSheet);
+$('medNoteSheet').addEventListener('click', (ev) => {
+  if (ev.target.id === 'medNoteSheet') closeMedNoteSheet();
 });
 
 $('medCancel').addEventListener('click', closeMedSheet);

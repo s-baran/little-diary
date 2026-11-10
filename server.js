@@ -109,6 +109,36 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS idx_children_rev ON children(rev);
 `);
 
+/* Notatka przypisana do LEKU, a nie do pojedynczej dawki ("2x1, 5 ml do
+   oka"). Nalezy do pary (osoba, lek), bo ten sam preparat u dwojga dzieci
+   ma inne zalecenie. Lek identyfikuje `med_key` - dokladnie to samo, co
+   `medKey(m)` w kliencie: dla presetow sam `kind`, dla reszty
+   'other:' + nazwa malymi literami. Jedna notatka na lek, edytowalna -
+   zadnej historii wersji.
+
+   Tozsamosc wiersza jest WYLICZANA z pary (child, med_key), a nie losowana
+   na telefonie. Gdyby `id` bylo losowe, dwa telefony edytujace te sama
+   notatke zrobilyby dwa wiersze i jedna z wersji po prostu zniknelaby
+   z ekranu - a to notatka od lekarza, nie wpis, ktory mozna powtorzyc.
+   `id` to wiec sklejka child + '|' + med_key i liczy ja serwer. Kto wygrywa
+   przy zbiegu edycji rozstrzyga serwerowy licznik `rev`, tak jak w kazdej
+   innej tabeli: ostatni zapis wygrywa.
+
+   Unikalny indeks na parze jest pasem bezpieczenstwa: gdyby `id` kiedys
+   policzono inaczej, baza odmowi zalozenia duplikatu zamiast go przyjac. */
+db.exec(`
+  CREATE TABLE IF NOT EXISTS med_notes (
+    id      TEXT PRIMARY KEY,
+    child   TEXT NOT NULL DEFAULT '${DEFAULT_CHILD}',
+    med_key TEXT NOT NULL,
+    note    TEXT NOT NULL DEFAULT '',
+    deleted INTEGER NOT NULL DEFAULT 0,
+    rev     INTEGER NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_med_notes_rev ON med_notes(rev);
+  CREATE UNIQUE INDEX IF NOT EXISTS idx_med_notes_pair ON med_notes(child, med_key);
+`);
+
 /* Dolozenie klucza osoby do istniejacych tabel. Kolumna ma wartosc
    domyslna, wiec wszystkie dotychczasowe wpisy same trafiaja do
    pierwszej osoby - zadnej recznej migracji ani przestoju. */
@@ -146,6 +176,9 @@ const sympHeadRev = () =>
 
 const kidsHeadRev = () =>
   Number(db.prepare('SELECT COALESCE(MAX(rev), 0) AS m FROM children').get().m);
+
+const medNotesHeadRev = () =>
+  Number(db.prepare('SELECT COALESCE(MAX(rev), 0) AS m FROM med_notes').get().m);
 
 function validateChild(c) {
   if (!c || typeof c !== 'object') return 'brak obiektu';
@@ -357,6 +390,57 @@ const toMedWire = (r) => ({
   given: r.given,
   kind: r.kind,
   name: r.name || '',
+  child: r.child || DEFAULT_CHILD,
+  deleted: !!r.deleted,
+  rev: r.rev,
+});
+
+// ---------- notatki o lekach ----------
+
+// Tyle samo, ile ma notatka snu i objawu - to jedno-dwa zdania zalecenia,
+// a nie miejsce na wklejenie ulotki.
+const MED_NOTE_MAX = 500;
+
+/* Klucz leku przychodzi z klienta w postaci `medKey(m)`: albo sam `kind`
+   presetu, albo 'other:' + nazwa. Nazwa leku jest ograniczona do 80 znakow,
+   wiec 96 to zapas z gorka. Znaki kontrolne odrzucamy, zeby klucz zostal
+   czytelny w bazie. */
+function validateMedNote(n) {
+  if (!n || typeof n !== 'object') return 'brak obiektu';
+  if (typeof n.medKey !== 'string') return 'zly klucz leku';
+  const key = n.medKey;
+  if (!key || key.length > 96) return 'zly klucz leku';
+  if (/[\u0000-\u001f]/.test(key)) return 'zly klucz leku';
+  if (!MED_KINDS.has(key) && !key.startsWith('other:')) return 'zly klucz leku';
+  if (key === 'other:') return 'zly klucz leku';
+  if (n.note != null && (typeof n.note !== 'string' || n.note.length > MED_NOTE_MAX)) {
+    return 'zla notatka';
+  }
+  if (!readChild(n.child)) return 'zle dziecko';
+  return null;
+}
+
+/* Tozsamosc wiersza liczy SERWER i celowo ignoruje `id` przyslane przez
+   telefon - dzieki temu nawet blad w kliencie nie zrobi drugiego wiersza
+   na te sama notatke. Klient liczy taki sam `id` lokalnie, zeby trzymac
+   notatke w swoim stanie pod tym samym kluczem. */
+const medNoteId = (child, key) => child + '|' + key;
+
+const selectMedNotesSince = db.prepare(
+  'SELECT id, child, med_key, note, deleted, rev FROM med_notes WHERE rev > ? ORDER BY rev'
+);
+const upsertMedNote = db.prepare(`
+  INSERT INTO med_notes (id, child, med_key, note, deleted, rev)
+  VALUES (?, ?, ?, ?, ?, ?)
+  ON CONFLICT(id) DO UPDATE SET
+    child = excluded.child, med_key = excluded.med_key, note = excluded.note,
+    deleted = excluded.deleted, rev = excluded.rev
+`);
+
+const toMedNoteWire = (r) => ({
+  id: r.id,
+  medKey: r.med_key,
+  note: r.note || '',
   child: r.child || DEFAULT_CHILD,
   deleted: !!r.deleted,
   rev: r.rev,
@@ -587,7 +671,13 @@ const server = http.createServer(async (req, res) => {
       const sympChanges = Array.isArray(body.sympChanges) ? body.sympChanges : [];
       const kidsSince = Number.isFinite(body.kidsSince) ? body.kidsSince : 0;
       const kidsChanges = Array.isArray(body.kidsChanges) ? body.kidsChanges : [];
-      if (changes.length + medsChanges.length + sympChanges.length + kidsChanges.length > 500) {
+      /* Starszy klient nie zna notatek i tych dwoch pol nie przysle wcale.
+         Brak pola to zero i pusta lista, czyli dokladnie to samo zachowanie
+         co dotad - zadnego bledu i zadnego kasowania notatek. */
+      const medNotesSince = Number.isFinite(body.medNotesSince) ? body.medNotesSince : 0;
+      const medNotesChanges = Array.isArray(body.medNotesChanges) ? body.medNotesChanges : [];
+      if (changes.length + medsChanges.length + sympChanges.length +
+          kidsChanges.length + medNotesChanges.length > 500) {
         return json(res, 400, { error: 'za duzo zmian' });
       }
 
@@ -607,11 +697,16 @@ const server = http.createServer(async (req, res) => {
         const bad = validateChild(c);
         if (bad) return json(res, 400, { error: 'odrzucona osoba: ' + bad });
       }
+      for (const n of medNotesChanges) {
+        const bad = validateMedNote(n);
+        if (bad) return json(res, 400, { error: 'odrzucona notatka leku: ' + bad });
+      }
 
       // Sen i leki ida w JEDNEJ transakcji - albo zapisuje sie wszystko,
       // albo nic. Inaczej blad w polowie zostawilby telefon w stanie,
       // w ktorym czesc kolejki uznano za wyslana.
-      if (changes.length || medsChanges.length || sympChanges.length || kidsChanges.length) {
+      if (changes.length || medsChanges.length || sympChanges.length ||
+          kidsChanges.length || medNotesChanges.length) {
         db.exec('BEGIN IMMEDIATE');
         try {
           let rev = headRev();
@@ -668,6 +763,19 @@ const server = http.createServer(async (req, res) => {
               krev
             );
           }
+          let nrev = medNotesHeadRev();
+          for (const n of medNotesChanges) {
+            nrev += 1;
+            const child = readChild(n.child);
+            upsertMedNote.run(
+              medNoteId(child, n.medKey),
+              child,
+              n.medKey,
+              n.note ? String(n.note).trim().slice(0, MED_NOTE_MAX) : '',
+              n.deleted ? 1 : 0,
+              nrev
+            );
+          }
           db.exec('COMMIT');
         } catch (err) {
           db.exec('ROLLBACK');
@@ -685,11 +793,13 @@ const server = http.createServer(async (req, res) => {
         medsRev: medsHeadRev(),
         sympRev: sympHeadRev(),
         kidsRev: kidsHeadRev(),
+        medNotesRev: medNotesHeadRev(),
         now: Date.now(),
         events: selectSince.all(since).map(toWire),
         meds: selectMedsSince.all(medsSince).map(toMedWire),
         symptoms: selectSympSince.all(sympSince).map(toSympWire),
         kids: selectKidsSince.all(kidsSince).map(toKidWire),
+        medNotes: selectMedNotesSince.all(medNotesSince).map(toMedNoteWire),
       });
     }
 
