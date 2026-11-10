@@ -436,6 +436,33 @@ body.sleeping .toggle { background: var(--awake); }
 
 .meds-buttons button:active { transform: scale(.985); background: var(--bg-soft); }
 
+/* Kafelek ma wlasne menu pod przytrzymaniem, wiec gasimy natywne reakcje
+   na dlugi dotyk: zaznaczanie tekstu i systemowy dymek z podgladem.
+   `touch-action: manipulation` zostawia przewijanie strony, a zabiera
+   tylko zblizanie dwuklikiem — zwykle tapniecie dziala jak dotad. */
+.meds-buttons button {
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  touch-action: manipulation;
+}
+
+/* Pozycje menu kafelka: lista przyciskow na calej szerokosci panelu. */
+.sheet-menu { display: flex; flex-direction: column; gap: 8px; }
+
+.sheet-menu button {
+  padding: 15px 16px;
+  font-size: 16px;
+  text-align: left;
+  color: var(--text);
+  background: var(--bg-card);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+}
+
+.sheet-menu button:active { background: var(--bg-soft); }
+.sheet-menu button:disabled { color: var(--muted); opacity: .55; }
+
 /* Pasek w kolorze leku na lewej krawedzi kafelka. Lezy absolutnie, zeby
    nie ruszyc ukladu nazwy i podpisu w jednym rzedzie. */
 .med-bar {
@@ -1072,6 +1099,9 @@ body.sleeping .toggle { background: var(--awake); }
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+/* Chip bez krzyzyka (nazwa ukrytego kafelka) potrzebuje oddechu z prawej. */
+.chip-name:only-child { padding-right: 14px; }
 
 .chip-del {
   padding: 0 12px 0 8px;

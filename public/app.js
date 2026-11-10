@@ -401,6 +401,8 @@ function medTiles() {
   for (const m of allMeds()) {
     if (m.kind !== 'other' || m.given < from) continue;
     const key = medKey(m);
+    // Lek ukryty na tym urzadzeniu nie zajmuje miejsca w rankingu kafelkow.
+    if (medTileHidden(key)) continue;
     const g = groups.get(key);
     // allMeds() jest chronologiczne, wiec na koncu zostaje pisownia
     // i czas z NAJNOWSZEGO podania — ta sama, co w historii.
@@ -424,9 +426,14 @@ function medTiles() {
   // podan kafelki skakalyby pod palcem po kazdym zapisie.
   own.sort((a, b) => a.name.localeCompare(b.name, 'pl'));
 
+  // Preset ukryty na tym urzadzeniu po prostu znika z kafelkow — tak samo
+  // jak wlasny lek. Historia i panel leku zostaja nietkniete.
+  const presets = Object.keys(MED_PRESETS)
+    .filter((k) => !medTileHidden(k))
+    .map((k) => ({ role: 'preset', kind: k, key: k, name: MED_PRESETS[k] }));
+
   return [
-    { role: 'preset', kind: 'paracetamol', key: 'paracetamol', name: MED_PRESETS.paracetamol },
-    { role: 'preset', kind: 'ibuprom', key: 'ibuprom', name: MED_PRESETS.ibuprom },
+    ...presets,
     ...own.map((g) => ({ role: 'own', kind: 'own', key: g.key, name: g.name })),
     { role: 'other', kind: 'other', key: 'other', name: 'Inne…' },
   ];
@@ -1058,7 +1065,10 @@ function renderMedTiles(now) {
   for (const t of tiles) {
     const b = document.createElement('button');
     b.dataset.kind = t.kind;
-    if (t.role === 'own') b.dataset.medName = t.name;
+    // Nazwa i `medKey` na kazdym kafelku: `kind` wystarcza do zapisu dawki,
+    // ale menu kafelka potrzebuje tozsamosci leku (patrz „menu kafelka leku”).
+    b.dataset.medName = t.name;
+    b.dataset.medKey = t.key;
 
     const bar = document.createElement('span');
     bar.className = 'med-bar';
@@ -1660,7 +1670,19 @@ function renderChips(boxId) {
   let list = sugg[box.dataset.field]
     .filter((n) => !typed || (nameKey(n).includes(typed) && nameKey(n) !== typed));
   // Lek z kafelka na karcie to w panelu tylko szum — tam jest o tapniecie dalej.
-  if (box.dataset.field === 'med') list = list.filter((n) => !medTileNames.has(nameKey(n)));
+  const extra = new Set();   // nazwy dolozone nie z listy podpowiedzi
+  if (box.dataset.field === 'med') {
+    list = list.filter((n) => !medTileNames.has(nameKey(n)));
+    /* Lek z ukrytym kafelkiem dokladamy na gore podpowiedzi — to jedyna
+       droga powrotu kafelka, bo wraca on dopiero po podaniu leku.
+       Zasada „bez nazw, ktore sa kafelkami” zostaje nienaruszona: ukryty
+       lek kafelkiem wlasnie nie jest. */
+    for (const n of hiddenMedNames()) {
+      if (typed && (!nameKey(n).includes(typed) || nameKey(n) === typed)) continue;
+      if (!list.some((x) => nameKey(x) === nameKey(n))) extra.add(n);
+      list = [n, ...list.filter((x) => nameKey(x) !== nameKey(n))];
+    }
+  }
   const names = list.slice(0, CHIPS_SHOWN);
 
   box.textContent = '';
@@ -1673,13 +1695,18 @@ function renderChips(boxId) {
     pick.className = 'chip-name';
     pick.dataset.name = n;
     pick.textContent = n;
-    const del = document.createElement('button');
-    del.type = 'button';
-    del.className = 'chip-del';
-    del.dataset.del = n;
-    del.setAttribute('aria-label', 'Usuń podpowiedź ' + n);
-    del.textContent = '×';
-    chip.append(pick, del);
+    chip.append(pick);
+    /* Krzyzyk kasuje PODPOWIEDZ, wiec nazwa dolozona z ukrytych kafelkow
+       go nie dostaje — nie ma tam czego kasowac. */
+    if (!extra.has(n)) {
+      const del = document.createElement('button');
+      del.type = 'button';
+      del.className = 'chip-del';
+      del.dataset.del = n;
+      del.setAttribute('aria-label', 'Usuń podpowiedź ' + n);
+      del.textContent = '×';
+      chip.append(del);
+    }
     box.append(chip);
   }
 }
@@ -1696,7 +1723,9 @@ function onChipClick(ev) {
       const name = pick.dataset.name;
       closeMedSheet();
       giveMedByName(name);
-      rememberName('med', name);
+      // Paracetamol i Ibuprom mają własne kafelki, więc nie trafiają do
+      // podpowiedzi — chip presetu pojawia się tylko przy ukrytym kafelku.
+      if (kindFromName(name) === 'other') rememberName('med', name);
       return;
     }
     $(box.dataset.input).value = pick.dataset.name;
@@ -1715,13 +1744,16 @@ function onChipClick(ev) {
 // dodany teraz potrafiłby ustawić się przed dawką sprzed kilku sekund.
 let medPrefill = null;
 
-function openMedSheet(id) {
+/* `prefillName` to wariant dla menu kafelka („Dodaj dawkę z inną godziną”):
+   nazwa jest już wpisana, więc użytkownikowi zostaje sama godzina. */
+function openMedSheet(id, prefillName) {
   editingMed = id;
   const m = id ? state.meds[id] : null;
   const ts = m ? m.given : Date.now();
+  const name = m ? labelOfMed(m) : String(prefillName || '');
 
-  $('medSheetTitle').textContent = m ? 'Edytuj podanie' : 'Inny lek';
-  $('medName').value = m ? labelOfMed(m) : '';
+  $('medSheetTitle').textContent = m ? 'Edytuj podanie' : name ? 'Dodaj dawkę' : 'Inny lek';
+  $('medName').value = name;
   $('medGiven').value = toLocalInput(ts);
   medPrefill = { value: $('medGiven').value, ts };
   $('medErr').textContent = '';
@@ -1735,7 +1767,9 @@ function openMedSheet(id) {
   /* Przy nowym wpisie klawiatura telefonu zaslonilaby liste podpowiedzi,
      a to z niej dodaje sie lek dwoma tapnieciami. Autofocus zostaje
      tylko wtedy, gdy nie ma czego pokazac. */
-  if (!m && !$('medChips').children.length) setTimeout(() => $('medName').focus(), 50);
+  // Przy nazwie wpisanej z góry klawiatura nie jest po nic — do zmiany
+  // zostaje godzina, a autofocus na nazwie tylko zaslonilby panel.
+  if (!m && !name && !$('medChips').children.length) setTimeout(() => $('medName').focus(), 50);
 }
 
 const closeMedSheet = () => {
@@ -1910,6 +1944,124 @@ function runRowAction(btn) {
     openMedSheet(id);
   }
 }
+
+// ---------- menu kafelka leku ----------
+
+/* Kafelki szybkiego dodawania maja menu: przytrzymanie na telefonie,
+   prawy przycisk myszy na komputerze. Jedna sciezka na Pointer Events,
+   te same progi co gest wiersza „Historii podan”.
+
+   Zgranie ze zwyklym tapnieciem: po otwarciu menu polykamy nastepny
+   `click` (`medTileSwallowClick`), dokladnie jak `rowSwallowClick` po
+   przeciagnieciu wiersza — inaczej kafelek zapisalby przy okazji dawke.
+
+   Zgranie z gestem zakladek (Touch Events na `document`): przytrzymanie
+   bez ruchu nie przekracza progu `SWIPE_LOCK`, wiec tamten gest nawet sie
+   nie zaczyna, a przeciagniecie z kafelka przekracza `MED_HOLD_MOVE`
+   i anuluje przytrzymanie — karta przelacza sie jak dotad.
+
+   Kafelek „Inne…” menu nie dostaje: to nie lek, tylko przycisk zbiorczy. */
+const MED_HOLD_MS = 500;
+const MED_HOLD_MOVE = ROW_LOCK;   // ten sam prog ruchu co przy wierszu
+
+let medHold = null;               // trwajace przytrzymanie
+let medTileSwallowClick = false;  // po otwarciu menu nie zapisujemy dawki
+let medMenuKey = null;            // medKey leku z otwartego menu
+let medMenuName = '';
+
+function cancelMedHold() {
+  if (!medHold) return;
+  clearTimeout(medHold.t);
+  medHold = null;
+}
+
+function openMedMenu(key, name) {
+  if (!key || key === 'other') return;
+  medMenuKey = key;
+  medMenuName = name || 'Lek';
+  medTileSwallowClick = true;
+  /* Gest zakladek moze byc w trakcie (palec nadal na ekranie) — gasimy go,
+     zeby ruch po otwarciu menu nie przelaczyl karty w tle. */
+  swipe = null;
+  $('medMenuTitle').textContent = medMenuName;
+  $('medMenuDot').style.background = medColorOfKey(key);
+  // Bez ani jednego podania panel leku nie ma czego pokazac.
+  $('medMenuInfo').disabled = !medInfo(key);
+  $('medMenuSheet').classList.remove('hidden');
+}
+
+function closeMedMenu() {
+  medMenuKey = null;
+  $('medMenuSheet').classList.add('hidden');
+}
+
+function medMenuOpenInfo() {
+  const key = medMenuKey;
+  closeMedMenu();
+  openMedInfoSheet(key);
+}
+
+// Nazwa jest wpisana z gory, wiec zostaje sama godzina do poprawienia.
+function medMenuAddDose() {
+  const name = medMenuName;
+  closeMedMenu();
+  openMedSheet(null, name);
+}
+
+function medMenuHide() {
+  const key = medMenuKey;
+  const name = medMenuName;
+  closeMedMenu();
+  hideMedTile(key);
+  render();
+  // Zadne podanie nie zniklo — chowamy wylacznie kafelek na tym urzadzeniu.
+  showToast('Ukryto kafelek: ' + name, () => { unhideMedTile(key); render(); });
+}
+
+$('medButtons').addEventListener('pointerdown', (ev) => {
+  if (ev.button > 0) return;        // prawy przycisk ma wlasna sciezke
+  medTileSwallowClick = false;
+  cancelMedHold();
+  /* Przytrzymanie jest gestem dotykowym. Mysz ma wlasne wejscie — prawy
+     przycisk — wiec powolne klikniecie na komputerze dalej zapisuje dawke. */
+  if (ev.pointerType === 'mouse') return;
+  const b = ev.target.closest('button[data-kind]');
+  if (!b || b.dataset.kind === 'other') return;
+  // Kafelki sa przebudowywane przy kazdym renderze, wiec bierzemy wartosci,
+  // a nie referencje do elementu.
+  const key = b.dataset.medKey;
+  const name = b.dataset.medName;
+  medHold = {
+    pid: ev.pointerId, x: ev.clientX, y: ev.clientY,
+    t: setTimeout(() => {
+      medHold = null;
+      // Drobny odzew dotykowy, tak samo jak przy zapisie dawki.
+      if (navigator.vibrate) navigator.vibrate(12);
+      openMedMenu(key, name);
+    }, MED_HOLD_MS),
+  };
+});
+
+$('medButtons').addEventListener('pointermove', (ev) => {
+  const h = medHold;
+  if (!h || ev.pointerId !== h.pid) return;
+  // Palec jedzie, a nie trzyma — to przewijanie albo gest zakladek.
+  if (Math.abs(ev.clientX - h.x) > MED_HOLD_MOVE || Math.abs(ev.clientY - h.y) > MED_HOLD_MOVE) cancelMedHold();
+}, { passive: true });
+
+$('medButtons').addEventListener('pointerup', cancelMedHold);
+$('medButtons').addEventListener('pointercancel', cancelMedHold);
+$('medButtons').addEventListener('pointerleave', cancelMedHold);
+window.addEventListener('scroll', cancelMedHold, { passive: true });
+
+$('medButtons').addEventListener('contextmenu', (ev) => {
+  const b = ev.target.closest('button[data-kind]');
+  if (!b || b.dataset.kind === 'other') return;
+  // Natywne menu przegladarki blokujemy TYLKO na kafelkach leku.
+  ev.preventDefault();
+  cancelMedHold();
+  openMedMenu(b.dataset.medKey, b.dataset.medName);
+});
 
 // ---------- podsumowanie dla lekarza ----------
 
@@ -2853,6 +3005,9 @@ $('sickSheet').addEventListener('click', (ev) => { if (ev.target.id === 'sickShe
 $('medButtons').addEventListener('click', (ev) => {
   const b = ev.target.closest('[data-kind]');
   if (!b) return;
+  /* Po otwarciu menu kafelka (przytrzymanie, prawy przycisk) kliknięcie
+     połykamy — kafelek nie może przy okazji zapisać dawki. */
+  if (medTileSwallowClick) { medTileSwallowClick = false; return; }
   if (navigator.vibrate) navigator.vibrate(12);
   // Presety i własne leki zapisują się jednym tapnięciem; „Inne” musi
   // najpierw zapytać o nazwę.
@@ -2874,6 +3029,14 @@ $('medList').addEventListener('click', (ev) => {
      jest pod olowkiem odslanianym gestem — po to ten gest powstal. */
   const m = state.meds[li.dataset.medId];
   if (m) openMedInfoSheet(medKey(m));
+});
+
+$('medMenuInfo').addEventListener('click', medMenuOpenInfo);
+$('medMenuDose').addEventListener('click', medMenuAddDose);
+$('medMenuHide').addEventListener('click', medMenuHide);
+$('medMenuClose').addEventListener('click', closeMedMenu);
+$('medMenuSheet').addEventListener('click', (ev) => {
+  if (ev.target.id === 'medMenuSheet') closeMedMenu();
 });
 
 $('medInfoClose').addEventListener('click', closeMedInfoSheet);
@@ -2931,7 +3094,17 @@ const TAB_LABELS = {
    `hiddenTabs` to osierocony, globalny format z poprzedniej wersji;
    trzymamy go w `hiddenTabsToMigrate` do czasu, gdy znana bedzie lista
    osob (patrz `migrateHiddenTabs`). */
-const defaultUi = () => ({ hiddenTabsByChild: {}, hiddenTabsToMigrate: null, child: null, hideMeds: false });
+/* Ukryte kafelki lekow: per osoba i per lek, dokladnie jak `hiddenTabsByChild`
+   — ustawienie TEGO urzadzenia, poza synchronizacja i poza baza.
+
+   Mapa `hiddenMedsByChild[childId][medKey]` trzyma TIMESTAMP ukrycia, a nie
+   zwykla flage. Kafelek uznajemy za ukryty tylko dopoki nie ma podania tego
+   leku NOWSZEGO niz ten moment, czyli ponowne podanie samo przywraca kafelek.
+   Timestamp jest tu po to, zeby dzialalo to rowniez dla dawki zapisanej na
+   drugim telefonie: przyjdzie synchronizacja, podanie bedzie nowsze niz
+   ukrycie i kafelek wroci sam, bez zadnej wymiany ustawien miedzy telefonami.
+   Zadne podanie nie jest przy tym kasowane — ukryty jest wylacznie kafelek. */
+const defaultUi = () => ({ hiddenTabsByChild: {}, hiddenTabsToMigrate: null, hiddenMedsByChild: {}, child: null, hideMeds: false });
 
 let ui = defaultUi();
 
@@ -2970,6 +3143,19 @@ function loadUi() {
           ? parsed.hiddenTabs
           : null;
       if (Array.isArray(legacy)) ui.hiddenTabsToMigrate = sanitizeHidden(legacy);
+
+      // Ukryte kafelki: mapa osoba -> (medKey -> timestamp ukrycia).
+      const meds = parsed.hiddenMedsByChild;
+      if (meds && typeof meds === 'object' && !Array.isArray(meds)) {
+        for (const [id, map] of Object.entries(meds)) {
+          if (!id || !map || typeof map !== 'object' || Array.isArray(map)) continue;
+          const clean = {};
+          for (const [key, at] of Object.entries(map)) {
+            if (key && Number.isFinite(at)) clean[key] = at;
+          }
+          ui.hiddenMedsByChild[id] = clean;
+        }
+      }
     }
   } catch {}
 }
@@ -2997,6 +3183,47 @@ const hiddenTabsFor = (childId) => ui.hiddenTabsByChild[childId] || [];
 const curHiddenTabs = () => hiddenTabsFor(curChildId());
 
 const visibleTabs = () => VIEWS.filter((v) => !curHiddenTabs().includes(v));
+
+const hiddenMedsFor = (childId) => ui.hiddenMedsByChild[childId] || {};
+
+/* Ukrycie wygasa samo: wystarczy jedno podanie nowsze niz moment ukrycia.
+   Dlatego nie kasujemy wpisu z `sen.ui` — zostaje, ale przestaje dzialac. */
+function medTileHidden(key) {
+  const at = hiddenMedsFor(curChildId())[key];
+  if (!Number.isFinite(at)) return false;
+  const last = lastMedOfKey(key);
+  return !(last && last.given > at);
+}
+
+function hideMedTile(key) {
+  const child = curChildId();
+  const map = (ui.hiddenMedsByChild[child] = { ...hiddenMedsFor(child) });
+  map[key] = Date.now();
+  saveUi();
+}
+
+function unhideMedTile(key) {
+  const child = curChildId();
+  const map = { ...hiddenMedsFor(child) };
+  delete map[key];
+  ui.hiddenMedsByChild[child] = map;
+  saveUi();
+}
+
+/* Nazwy lekow ukrytych u biezacej osoby. Ida do podpowiedzi w panelu
+   „Inne…”, bo kafelek wraca TYLKO przez podanie leku — bez tego ukrycie
+   Paracetamolu zamykaloby droge powrotu (presetu nie da sie wpisac
+   z podpowiedzi, bo `rememberName` zapamietuje same leki „inne”). */
+function hiddenMedNames() {
+  const out = [];
+  for (const key of Object.keys(hiddenMedsFor(curChildId()))) {
+    if (!medTileHidden(key)) continue;
+    const last = lastMedOfKey(key);
+    const name = last ? labelOfMed(last) : MED_PRESETS[key];
+    if (name) out.push(name);
+  }
+  return out;
+}
 
 function activateTab(view) {
   closeRow(false);

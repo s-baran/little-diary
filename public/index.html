@@ -313,6 +313,26 @@
   </div>
 </div>
 
+<!-- Menu kafelka leku: przytrzymanie (telefon) albo prawy przycisk (komputer).
+     Zwykły panel `.sheet`, a nie pływające menu przy palcu — na wąskim
+     ekranie takie menu nie mieści się i wchodzi w pasek zakładek. -->
+<div id="medMenuSheet" class="sheet hidden">
+  <div class="sheet-box">
+    <div class="med-info-head">
+      <span class="med-info-dot" id="medMenuDot"></span>
+      <h3 id="medMenuTitle">Lek</h3>
+    </div>
+    <div class="sheet-menu">
+      <button type="button" id="medMenuInfo">Szczegóły leku</button>
+      <button type="button" id="medMenuDose">Dodaj dawkę z inną godziną</button>
+      <button type="button" id="medMenuHide">Ukryj kafelek</button>
+    </div>
+    <div class="sheet-actions">
+      <button class="ghost" id="medMenuClose">Zamknij</button>
+    </div>
+  </div>
+</div>
+
 <script src="app.js"></script>
 </body>
 </html>
