@@ -139,6 +139,61 @@ db.exec(`
   CREATE UNIQUE INDEX IF NOT EXISTS idx_med_notes_pair ON med_notes(child, med_key);
 `);
 
+/* Przypomnienie o dawce: STALE GODZINY W CIAGU DOBY dla danego leku
+   ("8:00 i 20:00"), a nie odstep od ostatniej dawki i nie jednorazowa
+   data. Nalezy do pary (osoba, lek) i jest identyfikowane tym samym
+   `med_key`, co notatka - a tozsamosc wiersza liczy serwer z tej pary,
+   dokladnie jak w `med_notes`: dwa telefony ustawiajace ten sam
+   harmonogram trafiaja w jeden wiersz, a nie robia dwoch.
+
+   Przypomnienia SIE SYNCHRONIZUJA - to dane o leczeniu dziecka, a nie
+   ustawienie urzadzenia, wiec dzwonia na wszystkie zapisane subskrypcje.
+
+   `times` to lista "HH:MM" po przecinku: posortowana, bez duplikatow,
+   najwyzej MED_REMINDER_MAX_TIMES sztuk. Tekst zamiast osobnej tabeli,
+   bo to zawsze kilka pozycji czytanych i zapisywanych w calosci.
+
+   `label` trzyma pisownie nazwy leku z chwili zapisu - serwer potrzebuje
+   jej do TRESCI powiadomienia, a z samego `med_key` ("other:floxal")
+   wyszlaby nazwa malymi literami. */
+db.exec(`
+  CREATE TABLE IF NOT EXISTS med_reminders (
+    id      TEXT PRIMARY KEY,
+    child   TEXT NOT NULL DEFAULT '${DEFAULT_CHILD}',
+    med_key TEXT NOT NULL,
+    label   TEXT NOT NULL DEFAULT '',
+    times   TEXT NOT NULL DEFAULT '',
+    enabled INTEGER NOT NULL DEFAULT 1,
+    deleted INTEGER NOT NULL DEFAULT 0,
+    rev     INTEGER NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_med_reminders_rev ON med_reminders(rev);
+  CREATE UNIQUE INDEX IF NOT EXISTS idx_med_reminders_pair ON med_reminders(child, med_key);
+`);
+
+/* Znacznik "ta godzina tego dnia juz zostala obsluzona". Osobna tabela,
+   bo to stan SERWERA, a nie dana do synchronizacji - telefon nie ma po co
+   wiedziec, kiedy poszedl push, i nie moze tego nadpisac.
+
+   Wiersz powstaje raz na (osoba, lek, godzina, dzien lokalny) i to on
+   chroni przed dwoma rzeczami naraz:
+   - podwojnym dzwonkiem po restarcie kontenera (wiersz przezywa restart),
+   - lawina po przestoju: zalegla godzina spoza okna nadrabiania dostaje
+     wiersz z `fired = 0` ("pominieto"), wiec jest logowana raz, a nie
+     przy kazdym przebiegu petli. */
+db.exec(`
+  CREATE TABLE IF NOT EXISTS med_reminder_fires (
+    id      TEXT PRIMARY KEY,
+    day     TEXT NOT NULL,
+    at      TEXT NOT NULL,
+    child   TEXT NOT NULL,
+    med_key TEXT NOT NULL,
+    label   TEXT NOT NULL DEFAULT '',
+    fired   INTEGER NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_med_reminder_fires_fired ON med_reminder_fires(fired);
+`);
+
 /* Dolozenie klucza osoby do istniejacych tabel. Kolumna ma wartosc
    domyslna, wiec wszystkie dotychczasowe wpisy same trafiaja do
    pierwszej osoby - zadnej recznej migracji ani przestoju. */
@@ -179,6 +234,9 @@ const kidsHeadRev = () =>
 
 const medNotesHeadRev = () =>
   Number(db.prepare('SELECT COALESCE(MAX(rev), 0) AS m FROM med_notes').get().m);
+
+const medRemindersHeadRev = () =>
+  Number(db.prepare('SELECT COALESCE(MAX(rev), 0) AS m FROM med_reminders').get().m);
 
 function validateChild(c) {
   if (!c || typeof c !== 'object') return 'brak obiektu';
@@ -405,14 +463,19 @@ const MED_NOTE_MAX = 500;
    presetu, albo 'other:' + nazwa. Nazwa leku jest ograniczona do 80 znakow,
    wiec 96 to zapas z gorka. Znaki kontrolne odrzucamy, zeby klucz zostal
    czytelny w bazie. */
-function validateMedNote(n) {
-  if (!n || typeof n !== 'object') return 'brak obiektu';
-  if (typeof n.medKey !== 'string') return 'zly klucz leku';
-  const key = n.medKey;
+function medKeyError(key) {
+  if (typeof key !== 'string') return 'zly klucz leku';
   if (!key || key.length > 96) return 'zly klucz leku';
   if (/[\u0000-\u001f]/.test(key)) return 'zly klucz leku';
   if (!MED_KINDS.has(key) && !key.startsWith('other:')) return 'zly klucz leku';
   if (key === 'other:') return 'zly klucz leku';
+  return null;
+}
+
+function validateMedNote(n) {
+  if (!n || typeof n !== 'object') return 'brak obiektu';
+  const badKey = medKeyError(n.medKey);
+  if (badKey) return badKey;
   if (n.note != null && (typeof n.note !== 'string' || n.note.length > MED_NOTE_MAX)) {
     return 'zla notatka';
   }
@@ -760,6 +823,336 @@ async function pushToAll(onlyEndpoint) {
   return out;
 }
 
+// ---------- przypomnienia o dawce ----------
+
+/* Etap 2: przypomnienia o STALYCH GODZINACH. Co odpala, rozstrzyga wylacznie
+   harmonogram ustawiony przez uzytkownika - serwer NIE patrzy na to, kiedy
+   byla ostatnia dawka, nie tlumi przypomnien po podaniu i niczego nie
+   przesuwa. Liczenie odstepow miedzy dawkami byloby logika dawkowania,
+   ktorej ta apka swiadomie nie ma (patrz README). */
+
+const MED_REMINDER_MAX_TIMES = 8;
+const MED_LABEL_MAX = 80;
+const TIME_RE = /^([01][0-9]|2[0-3]):[0-5][0-9]$/;
+
+// Jak czesto petla sprawdza, co jest wymagalne.
+const SCHED_TICK_MS = 30 * 1000;
+
+/* Okno nadrabiania. Przypomnienie wymagalne w ostatnich 10 minutach
+   jeszcze poleci (przebieg co 30 s, drobne opoznienie startu kontenera),
+   starsze zostaje POMINIETE. Bez tego limitu kontener wylaczony na kilka
+   godzin wysylalby po starcie wszystkie zalegle godziny naraz. */
+const SCHED_CATCHUP_MS = 10 * 60 * 1000;
+
+/* Ile czasu service worker ma na dopytanie o tresc. Push jest bez tresci,
+   wiec SW siega po nia osobnym `fetch` - zwykle w ulamku sekundy, ale przy
+   uspionym telefonie moze to byc kilkadziesiat sekund. Starsze odpalenia
+   NIE wracaja w odpowiedzi, zeby push bez czekajacego przypomnienia
+   (np. testowy) nie pokazal tresci sprzed godziny. */
+const PENDING_WINDOW_MS = 5 * 60 * 1000;
+
+// Znaczniki odpalen trzymamy kilka dni - sluza tylko do "czy juz bylo
+// dzisiaj", wiec wszystko starsze jest smieciem.
+const FIRES_KEEP_DAYS = 7;
+
+/* ---------- czas w Europe/Warsaw ----------
+
+   PULAPKA, od ktorej zalezy cala ta funkcja: kontener chodzi na UTC, a
+   "20:00" znaczy 20:00 czasu POLSKIEGO. Przesuniecie nie jest stale:
+   zima +1 h, latem +2 h, a zmiana wypada w ostatnia niedziele marca
+   i pazdziernika. Zadnej recznej arytmetyki na godzinach - jedynym
+   zrodlem prawdy jest baza stref czasowych w Node, czytana przez
+   `Intl.DateTimeFormat` z `timeZone`.
+
+   `tzOffset(ts)` liczy przesuniecie strefy DLA DANEJ CHWILI: formatuje
+   znacznik na sciane zegara w Warszawie i porownuje go z tym samym
+   odczytem potraktowanym jako UTC.
+
+   `tzStamp(...)` idzie w druga strone - ze sciany zegara na znacznik UTC.
+   Dwa przebiegi, bo pierwsze przesuniecie liczymy w zlym punkcie osi:
+   przy zmianie czasu poprawia je drugi przebieg.
+
+   Dwa dni w roku sa z definicji nietypowe i tak je zostawiamy:
+   - ostatnia niedziela marca: godzina 02:00-02:59 w ogole nie istnieje,
+     wiec przypomnienie z tego zakresu wypada o rownowaznej chwili (02:30
+     laduje na 03:30 czasu lokalnego),
+   - ostatnia niedziela pazdziernika: 02:00-02:59 wypada dwa razy;
+     drugi przebieg `tzStamp` ustawia sie na przesuniecie PO zmianie, wiec
+     bierzemy drugie wystapienie (02:30 -> 01:30 UTC), a znacznik dnia
+     pilnuje, zeby to pierwsze nie zadzwonilo osobno. */
+const APP_TZ = 'Europe/Warsaw';
+
+const tzFmt = new Intl.DateTimeFormat('en-GB', {
+  timeZone: APP_TZ,
+  hourCycle: 'h23',
+  year: 'numeric', month: '2-digit', day: '2-digit',
+  hour: '2-digit', minute: '2-digit', second: '2-digit',
+});
+
+function tzParts(ts) {
+  const got = {};
+  for (const part of tzFmt.formatToParts(ts)) {
+    if (part.type !== 'literal') got[part.type] = part.value;
+  }
+  return {
+    y: Number(got.year),
+    mo: Number(got.month),
+    d: Number(got.day),
+    // Niektore wersje ICU oddaja polnoc jako 24 - normalizujemy.
+    hh: Number(got.hour) % 24,
+    mm: Number(got.minute),
+    ss: Number(got.second),
+  };
+}
+
+function tzOffset(ts) {
+  const p = tzParts(ts);
+  return Date.UTC(p.y, p.mo - 1, p.d, p.hh, p.mm, p.ss) - ts;
+}
+
+function tzStamp(y, mo, d, hh, mm) {
+  const wall = Date.UTC(y, mo - 1, d, hh, mm, 0);
+  const ts = wall - tzOffset(wall);
+  return wall - tzOffset(ts);
+}
+
+const pad2 = (n) => String(n).padStart(2, '0');
+
+// Klucz dnia LOKALNEGO, nie UTC - o 00:30 czasu polskiego trwa juz
+// nastepny dzien, choc w UTC jest jeszcze poprzedni.
+const dayKey = (ts) => {
+  const p = tzParts(ts);
+  return p.y + '-' + pad2(p.mo) + '-' + pad2(p.d);
+};
+
+const dayKeyParts = (key) => key.split('-').map(Number);
+
+// ---------- walidacja i zapis ----------
+
+/* Lista godzin jest normalizowana po stronie SERWERA: duplikaty znikaja,
+   kolejnosc jest rosnaca, nadwyzka powyzej limitu obcinana. Dzieki temu
+   dwa telefony zapisujace te same godziny w innej kolejnosci daja
+   identyczny wiersz. */
+function normalizeTimes(list) {
+  const seen = new Set();
+  for (const t of Array.isArray(list) ? list : []) {
+    if (typeof t === 'string' && TIME_RE.test(t)) seen.add(t);
+  }
+  return [...seen].sort().slice(0, MED_REMINDER_MAX_TIMES);
+}
+
+const splitTimes = (s) => String(s || '').split(',').filter((t) => TIME_RE.test(t));
+
+function validateMedReminder(r) {
+  if (!r || typeof r !== 'object') return 'brak obiektu';
+  const badKey = medKeyError(r.medKey);
+  if (badKey) return badKey;
+  if (r.times != null && !Array.isArray(r.times)) return 'zla lista godzin';
+  if (Array.isArray(r.times)) {
+    if (r.times.length > 64) return 'za duzo godzin';
+    for (const t of r.times) {
+      if (typeof t !== 'string' || !TIME_RE.test(t)) return 'zla godzina (oczekuje HH:MM)';
+    }
+  }
+  if (r.label != null && (typeof r.label !== 'string' || r.label.length > MED_LABEL_MAX)) {
+    return 'zla nazwa leku';
+  }
+  if (!readChild(r.child)) return 'zle dziecko';
+  return null;
+}
+
+// Tozsamosc wiersza liczy serwer z pary (osoba, lek) - tak samo jak
+// `medNoteId`, z tego samego powodu: dwa telefony edytujace ten sam
+// harmonogram maja trafic w jeden wiersz.
+const medReminderId = (child, key) => child + '|' + key;
+
+const selectMedRemindersSince = db.prepare(
+  'SELECT id, child, med_key, label, times, enabled, deleted, rev FROM med_reminders WHERE rev > ? ORDER BY rev'
+);
+const upsertMedReminder = db.prepare(`
+  INSERT INTO med_reminders (id, child, med_key, label, times, enabled, deleted, rev)
+  VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+  ON CONFLICT(id) DO UPDATE SET
+    child = excluded.child, med_key = excluded.med_key, label = excluded.label,
+    times = excluded.times, enabled = excluded.enabled,
+    deleted = excluded.deleted, rev = excluded.rev
+`);
+
+const toMedReminderWire = (r) => ({
+  id: r.id,
+  medKey: r.med_key,
+  label: r.label || '',
+  times: splitTimes(r.times),
+  enabled: !!r.enabled,
+  child: r.child || DEFAULT_CHILD,
+  deleted: !!r.deleted,
+  rev: r.rev,
+});
+
+// ---------- petla harmonogramu ----------
+
+const selectLiveReminders = db.prepare(
+  "SELECT child, med_key, label, times FROM med_reminders WHERE deleted = 0 AND enabled = 1 AND times <> ''"
+);
+
+/* `ON CONFLICT DO NOTHING` plus `changes` to cale zabezpieczenie przed
+   podwojnym odpaleniem: kto zalozyl wiersz, ten wysyla. Wiersz siedzi
+   w bazie, wiec przezywa restart kontenera. */
+const claimFire = db.prepare(`
+  INSERT INTO med_reminder_fires (id, day, at, child, med_key, label, fired)
+  VALUES (?, ?, ?, ?, ?, ?, ?)
+  ON CONFLICT(id) DO NOTHING
+`);
+const selectRecentFires = db.prepare(
+  'SELECT at, child, med_key, label, fired FROM med_reminder_fires WHERE fired >= ? ORDER BY fired DESC, at DESC LIMIT 8'
+);
+const deleteOldFires = db.prepare('DELETE FROM med_reminder_fires WHERE day < ?');
+const countSubs = db.prepare('SELECT COUNT(*) AS c FROM push_subs');
+const countKids = db.prepare('SELECT COUNT(*) AS c FROM children WHERE deleted = 0');
+const selectKidName = db.prepare('SELECT name FROM children WHERE id = ?');
+
+const fireId = (child, key, time, day) => child + '|' + key + '|' + time + '|' + day;
+
+const MED_LABELS = { paracetamol: 'Paracetamol', ibuprom: 'Ibuprom' };
+
+// Pisownia z chwili zapisu harmonogramu; gdy jej nie ma (stary wiersz albo
+// klient jej nie przyslal) - odtwarzamy ja z klucza leku.
+function labelOf(key, label) {
+  if (label) return label;
+  if (MED_LABELS[key]) return MED_LABELS[key];
+  if (key.startsWith('other:')) return key.slice(6);
+  return 'Lek';
+}
+
+let schedulerBusy = false;
+
+async function schedulerTick() {
+  if (schedulerBusy) return;
+  schedulerBusy = true;
+  try {
+    const rows = selectLiveReminders.all();
+    if (!rows.length) return;
+
+    const now = Date.now();
+    const today = dayKey(now);
+    // Godzina sprzed polnocy jest wymagalna juz w nowym dniu lokalnym,
+    // wiec okno nadrabiania musi siegac takze dnia poprzedniego.
+    const yesterday = dayKey(now - 86400000);
+    const days = today === yesterday ? [today] : [today, yesterday];
+
+    let fired = 0;
+    const skipped = [];
+
+    for (const r of rows) {
+      for (const time of splitTimes(r.times)) {
+        const hh = Number(time.slice(0, 2));
+        const mm = Number(time.slice(3, 5));
+        for (const day of days) {
+          const [y, mo, d] = dayKeyParts(day);
+          const due = tzStamp(y, mo, d, hh, mm);
+          if (due > now) continue;
+          const late = now - due > SCHED_CATCHUP_MS;
+          /* Wiersz zakladamy ZAWSZE - takze dla pominietego. Inaczej
+             zalegla godzina logowalaby sie co 30 sekund, a po kazdym
+             restarcie wracalaby jako nowa. */
+          const got = claimFire.run(
+            fireId(r.child, r.med_key, time, day),
+            day, time, r.child, r.med_key, labelOf(r.med_key, r.label),
+            late ? 0 : now
+          );
+          if (!got.changes) continue;
+          if (late) skipped.push(labelOf(r.med_key, r.label) + ' ' + time + ' (' + day + ')');
+          else fired += 1;
+        }
+      }
+    }
+
+    if (skipped.length) {
+      console.log('przypomnienia: pominieto ' + skipped.length + ' zaleglych poza oknem ' +
+        Math.round(SCHED_CATCHUP_MS / 60000) + ' min: ' + skipped.join(', '));
+    }
+    if (!fired) return;
+
+    /* Push jest bez tresci, wiec jeden sygnal wystarczy nawet wtedy, gdy
+       kilka przypomnien wypadlo w tej samej minucie - szczegoly service
+       worker dopyta sam. */
+    if (!Number(countSubs.get().c)) {
+      console.log('przypomnienia: ' + fired + ' wymagalnych, ale nie ma ani jednej subskrypcji');
+      return;
+    }
+    const out = await pushToAll(null);
+    console.log('przypomnienia: ' + fired + ' wymagalnych, push -> wyslane ' + out.sent +
+      ', bledy ' + out.failed + ', martwe ' + out.gone);
+  } catch (err) {
+    // Blad w jednym przebiegu nie moze zabic petli - jutro ma dzwonic dalej.
+    console.error('przypomnienia: przebieg nieudany', err && err.message ? err.message : err);
+  } finally {
+    schedulerBusy = false;
+  }
+}
+
+/* Tresc powiadomienia. Odtwarza USTAWIENIE uzytkownika i nic nie doradza:
+   zadnego "czas podac" ani "pora na dawke" - sama nazwa leku i godzina,
+   na ktora przypomnienie bylo ustawione.
+
+   Imie dziecka dokladamy tylko wtedy, gdy osob jest wiecej niz jedna -
+   przy jednym dziecku byloby zbednym szumem. */
+const NEUTRAL_NOTE = { title: 'Dzienniczek', body: 'Powiadomienie z Dzienniczka.' };
+
+function pendingNotification(now) {
+  const rows = selectRecentFires.all(now - PENDING_WINDOW_MS);
+  if (!rows.length) return { title: NEUTRAL_NOTE.title, body: NEUTRAL_NOTE.body, pending: 0 };
+
+  const manyKids = Number(countKids.get().c) > 1;
+  const nameOf = (child) => {
+    if (!manyKids) return '';
+    const row = selectKidName.get(child);
+    return row && row.name ? row.name : '';
+  };
+
+  if (rows.length === 1) {
+    const r = rows[0];
+    const kid = nameOf(r.child);
+    return {
+      title: labelOf(r.med_key, r.label),
+      body: 'Przypomnienie na ' + r.at + (kid ? ' · ' + kid : ''),
+      pending: 1,
+      child: r.child,
+      medKey: r.med_key,
+    };
+  }
+
+  // Kilka przypomnien blisko siebie: jedno powiadomienie z lista, zeby
+  // nie zasypac ekranu blokady stosem osobnych.
+  const parts = rows.map((r) => {
+    const kid = nameOf(r.child);
+    return labelOf(r.med_key, r.label) + ' ' + r.at + (kid ? ' (' + kid + ')' : '');
+  });
+  return {
+    title: 'Przypomnienia',
+    body: parts.join(', '),
+    pending: rows.length,
+    child: rows[0].child,
+    medKey: rows[0].med_key,
+  };
+}
+
+// Sprzatanie starych znacznikow: raz przy starcie i raz na dobe.
+function pruneFires() {
+  const cut = dayKey(Date.now() - FIRES_KEEP_DAYS * 86400000);
+  const out = deleteOldFires.run(cut);
+  if (out.changes) {
+    console.log('przypomnienia: skasowano ' + out.changes + ' znacznikow starszych niz ' + cut);
+  }
+}
+
+pruneFires();
+/* Pierwszy przebieg idzie od razu po starcie - inaczej przypomnienie
+   wymagalne w chwili restartu czekaloby jeszcze pol minuty. */
+setTimeout(schedulerTick, 1000).unref();
+setInterval(schedulerTick, SCHED_TICK_MS).unref();
+setInterval(pruneFires, 24 * 3600 * 1000).unref();
+
 // ---------- static ----------
 
 const MIME = {
@@ -871,8 +1264,13 @@ const server = http.createServer(async (req, res) => {
          co dotad - zadnego bledu i zadnego kasowania notatek. */
       const medNotesSince = Number.isFinite(body.medNotesSince) ? body.medNotesSince : 0;
       const medNotesChanges = Array.isArray(body.medNotesChanges) ? body.medNotesChanges : [];
-      if (changes.length + medsChanges.length + sympChanges.length +
-          kidsChanges.length + medNotesChanges.length > 500) {
+      /* To samo dotyczy przypomnien o dawce (etap 2): klient, ktory ich nie
+         zna, nie przysle ani kursora, ani listy zmian - i ma dzialac
+         dokladnie jak dotad, bez bledu i bez kasowania harmonogramow. */
+      const medRemindersSince = Number.isFinite(body.medRemindersSince) ? body.medRemindersSince : 0;
+      const medRemindersChanges = Array.isArray(body.medRemindersChanges) ? body.medRemindersChanges : [];
+      if (changes.length + medsChanges.length + sympChanges.length + kidsChanges.length +
+          medNotesChanges.length + medRemindersChanges.length > 500) {
         return json(res, 400, { error: 'za duzo zmian' });
       }
 
@@ -896,12 +1294,16 @@ const server = http.createServer(async (req, res) => {
         const bad = validateMedNote(n);
         if (bad) return json(res, 400, { error: 'odrzucona notatka leku: ' + bad });
       }
+      for (const r of medRemindersChanges) {
+        const bad = validateMedReminder(r);
+        if (bad) return json(res, 400, { error: 'odrzucone przypomnienie: ' + bad });
+      }
 
       // Sen i leki ida w JEDNEJ transakcji - albo zapisuje sie wszystko,
       // albo nic. Inaczej blad w polowie zostawilby telefon w stanie,
       // w ktorym czesc kolejki uznano za wyslana.
       if (changes.length || medsChanges.length || sympChanges.length ||
-          kidsChanges.length || medNotesChanges.length) {
+          kidsChanges.length || medNotesChanges.length || medRemindersChanges.length) {
         db.exec('BEGIN IMMEDIATE');
         try {
           let rev = headRev();
@@ -971,6 +1373,24 @@ const server = http.createServer(async (req, res) => {
               nrev
             );
           }
+          let rrev = medRemindersHeadRev();
+          for (const r of medRemindersChanges) {
+            rrev += 1;
+            const child = readChild(r.child);
+            const times = normalizeTimes(r.times);
+            upsertMedReminder.run(
+              medReminderId(child, r.medKey),
+              child,
+              r.medKey,
+              r.label ? String(r.label).trim().slice(0, MED_LABEL_MAX) : '',
+              times.join(','),
+              r.enabled === false ? 0 : 1,
+              // Harmonogram bez ani jednej godziny nie ma po co istniec -
+              // traktujemy go jak usuniety, zeby petla go nie czytala.
+              r.deleted || !times.length ? 1 : 0,
+              rrev
+            );
+          }
           db.exec('COMMIT');
         } catch (err) {
           db.exec('ROLLBACK');
@@ -989,12 +1409,14 @@ const server = http.createServer(async (req, res) => {
         sympRev: sympHeadRev(),
         kidsRev: kidsHeadRev(),
         medNotesRev: medNotesHeadRev(),
+        medRemindersRev: medRemindersHeadRev(),
         now: Date.now(),
         events: selectSince.all(since).map(toWire),
         meds: selectMedsSince.all(medsSince).map(toMedWire),
         symptoms: selectSympSince.all(sympSince).map(toSympWire),
         kids: selectKidsSince.all(kidsSince).map(toKidWire),
         medNotes: selectMedNotesSince.all(medNotesSince).map(toMedNoteWire),
+        medReminders: selectMedRemindersSince.all(medRemindersSince).map(toMedReminderWire),
       });
     }
 
@@ -1047,7 +1469,8 @@ const server = http.createServer(async (req, res) => {
        GET  /api/push/key         -> { key }   klucz publiczny VAPID
        POST /api/push/subscribe   { endpoint, keys: { p256dh, auth } }
        POST /api/push/unsubscribe { endpoint }
-       POST /api/push/test        -> { sent, failed, gone } */
+       POST /api/push/test        -> { sent, failed, gone }
+       POST /api/push/pending     { endpoint } -> { title, body, pending, child?, medKey? } */
 
     // Klient NIE moze miec klucza na sztywno: na produkcji powstanie inny
     // niz lokalnie, a subskrypcja zrobiona na zly klucz nigdy nie zadzwoni.
@@ -1094,6 +1517,31 @@ const server = http.createServer(async (req, res) => {
       } catch { /* brak ciala albo smieci — wysylamy do wszystkich */ }
       const out = await pushToAll(only);
       return json(res, 200, out);
+    }
+
+    /* Co pokazac w powiadomieniu. Push leci BEZ tresci, wiec service worker
+       dopytuje o nia tym endpointem - zna swoj adres subskrypcji
+       (`pushManager.getSubscription()`), wiec pyta o siebie.
+
+       Adres sprawdzamy w `push_subs`: pytanie z adresu, ktorego nie znamy
+       (subskrypcja wycofana, a push byl juz w drodze), dostaje neutralna
+       tresc, a nie szczegoly przypomnienia.
+
+       Gdy nic nie czeka - push testowy albo sygnal bez przypomnienia -
+       wraca neutralny komunikat, a NIE stara tresc. */
+    if (urlPath === '/api/push/pending' && req.method === 'POST') {
+      let endpoint = '';
+      try {
+        const body = JSON.parse(await readBody(req, 16 * 1024) || '{}');
+        if (typeof body.endpoint === 'string') endpoint = body.endpoint;
+      } catch { /* brak ciala - traktujemy jak nieznane urzadzenie */ }
+      const known = endpoint
+        ? !!db.prepare('SELECT 1 FROM push_subs WHERE endpoint = ?').get(endpoint)
+        : false;
+      if (!known) {
+        return json(res, 200, { title: NEUTRAL_NOTE.title, body: NEUTRAL_NOTE.body, pending: 0 });
+      }
+      return json(res, 200, pendingNotification(Date.now()));
     }
 
     return json(res, 404, { error: 'not found' });

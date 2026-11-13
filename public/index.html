@@ -205,6 +205,24 @@
   </div>
 </div>
 
+<!-- Godzina przypomnienia: osobny panel, z tego samego powodu co notatka -
+     pole w panelu leku znikaloby przy najblizszym renderze. -->
+<div id="medRemSheet" class="sheet hidden">
+  <div class="sheet-box">
+    <h3 id="medRemTitle">Godzina</h3>
+    <label>Godzina
+      <input type="time" id="medRemTime" value="08:00" step="60">
+    </label>
+    <p class="hint" id="medRemCount"></p>
+    <p class="hint">Przypomnienie dzwoni o tej godzinie codziennie, niezaleznie od tego, kiedy byla ostatnia dawka. Apka nie liczy dawek.</p>
+    <p class="err" id="medRemErr"></p>
+    <div class="sheet-actions">
+      <button class="ghost" id="medRemCancel">Anuluj</button>
+      <button class="primary" id="medRemSave">Dodaj</button>
+    </div>
+  </div>
+</div>
+
 <div id="menuSheet" class="sheet hidden">
   <div class="sheet-box">
     <h3>Ustawienia</h3>

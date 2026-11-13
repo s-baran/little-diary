@@ -42,42 +42,83 @@ self.addEventListener('fetch', (e) => {
 /* ---------- powiadomienia ----------
 
    Serwer wysyła push BEZ treści (świadoma decyzja — patrz README), więc
-   zdarzenie `push` nie ma czego rozpakowywać. Na etapie 1 pokazujemy stały,
-   neutralny tekst: chodzi o potwierdzenie, że cały tor działa. Treść
-   zależną od przypomnienia dołoży etap 2 — wtedy service worker dopyta
-   serwer zwykłym `fetch` do /api.
+   zdarzenie `push` nie ma czego rozpakowywać. Co pokazać, service worker
+   DOPYTUJE serwer zwykłym `fetch` do `/api/push/pending` — już po
+   zalogowanej sesji, bo ciasteczko leci z żądaniem same-origin.
+
+   Pytamy o SIEBIE: `pushManager.getSubscription()` daje adres tej
+   subskrypcji, a serwer po nim rozpoznaje urządzenie.
 
    Przeglądarka WYMAGA, żeby każdy odebrany push pokazał powiadomienie —
    milczące odebranie kończy się systemowym „ta strona działa w tle”
-   i po kilku razach odebraniem zgody. Dlatego pokazujemy je zawsze. */
+   i po kilku razach odebraniem zgody. Dlatego pokazujemy je ZAWSZE, a gdy
+   dopytanie się nie udało (brak sieci, wygasła sesja) albo nic nie czeka
+   (push testowy), pokazujemy neutralny komunikat — nigdy treści sprzed
+   godziny, bo „Floxal 8:00” wieczorem byłoby po prostu kłamstwem. */
 
 const NOTIF_TAG = 'sen-push';
+const NEUTRAL = { title: 'Dzienniczek', body: 'Powiadomienie z Dzienniczka.' };
+
+async function askServer() {
+  const sub = await self.registration.pushManager.getSubscription();
+  const res = await fetch(new URL('api/push/pending', self.registration.scope), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    credentials: 'same-origin',
+    body: JSON.stringify({ endpoint: sub ? sub.endpoint : '' }),
+  });
+  if (!res.ok) throw new Error('HTTP ' + res.status);
+  return res.json();
+}
 
 self.addEventListener('push', (e) => {
-  e.waitUntil(
-    self.registration.showNotification('Dzienniczek', {
-      body: 'Masz powiadomienie z Dzienniczka.',
+  e.waitUntil((async () => {
+    let note = NEUTRAL;
+    try {
+      const got = await askServer();
+      if (got && got.title && got.body) note = got;
+    } catch (err) {
+      // Bez sieci nie ma skąd wziąć treści — zostaje neutralna.
+    }
+    await self.registration.showNotification(note.title, {
+      body: note.body,
       icon: './icon-192-v2.png',
       badge: './icon-192-v2.png',
       // Jeden tag: kilka sygnałów pod rząd nie zasypie ekranu blokady
-      // stosem identycznych powiadomień.
+      // stosem identycznych powiadomień. Serwer i tak składa kilka
+      // przypomnień z tej samej minuty w jedną treść.
       tag: NOTIF_TAG,
       renotify: true,
-    })
-  );
+      // Trafia do `notificationclick` — stąd wiadomo, który lek otworzyć.
+      data: { child: note.child || '', medKey: note.medKey || '' },
+    });
+  })());
 });
 
 /* Kliknięcie ma przywołać okno apki, jeśli gdzieś już jest otwarte —
    otwieranie drugiej karty obok istniejącej byłoby irytujące. Dopiero gdy
-   nie ma żadnej, otwieramy nową pod zakresem service workera. */
+   nie ma żadnej, otwieramy nową pod zakresem service workera.
+
+   Gdy wiemy, o który lek chodziło, dokładamy go do adresu (`?med=`) —
+   apka otwiera wtedy od razu panel szczegółów tego leku. Otwartemu już
+   oknu mówimy to samo wiadomością, bo przeładowanie go zabrałoby
+   użytkownikowi to, co miał na ekranie. */
 self.addEventListener('notificationclick', (e) => {
   e.notification.close();
+  const d = e.notification.data || {};
   e.waitUntil((async () => {
     const scope = self.registration.scope;
+    const target = d.medKey
+      ? scope + '?med=' + encodeURIComponent(d.medKey) + '&child=' + encodeURIComponent(d.child || '')
+      : scope;
     const all = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
     for (const c of all) {
-      if (c.url.startsWith(scope) && 'focus' in c) return c.focus();
+      if (!c.url.startsWith(scope)) continue;
+      if (d.medKey && 'postMessage' in c) {
+        c.postMessage({ type: 'open-med', medKey: d.medKey, child: d.child || '' });
+      }
+      if ('focus' in c) return c.focus();
     }
-    return self.clients.openWindow(scope);
+    return self.clients.openWindow(target);
   })());
 });

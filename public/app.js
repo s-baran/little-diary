@@ -10,6 +10,10 @@
    Osobno notatka o leku {id, medKey, note, deleted} — nie zdarzenie, a
    jedno zalecenie na parę (osoba, lek); patrz sekcja „notatka o leku”.
 
+   Tak samo przypomnienie o dawce {id, medKey, label, times, enabled,
+   deleted} — stałe godziny w ciągu doby dla pary (osoba, lek); patrz
+   sekcja „przypomnienia o dawce”.
+
    Serwer jest źródłem prawdy, ale każda zmiana ląduje najpierw lokalnie
    i trafia do kolejki `pending` — dzięki temu kliknięcie działa też
    w pokoju bez zasięgu i dosynchronizuje się później.
@@ -28,6 +32,7 @@ let state = {
   sympRev: 0, symptoms: {}, sympPending: {},
   kidsRev: 0, kids: {}, kidsPending: {},
   medNotesRev: 0, medNotes: {}, medNotesPending: {},
+  medRemindersRev: 0, medReminders: {}, medRemindersPending: {},
 };
 let editing = null;      // id edytowanego wpisu snu albo null (nowy)
 let editingMed = null;   // id edytowanego leku albo null (nowe podanie)
@@ -58,6 +63,9 @@ function load() {
         medNotesRev: parsed.medNotesRev || 0,
         medNotes: parsed.medNotes || {},
         medNotesPending: parsed.medNotesPending || {},
+        medRemindersRev: parsed.medRemindersRev || 0,
+        medReminders: parsed.medReminders || {},
+        medRemindersPending: parsed.medRemindersPending || {},
       };
     }
   } catch {
@@ -264,6 +272,7 @@ const COLLECTIONS = {
   med: { store: () => state.meds, write: (o) => commitMed(o) },
   symp: { store: () => state.symptoms, write: (o) => commitSymptom(o) },
   medNote: { store: () => state.medNotes, write: (o) => commitMedNote(o) },
+  medReminder: { store: () => state.medReminders, write: (o) => commitMedReminder(o) },
 };
 
 function act(kind, label, obj) {
@@ -525,6 +534,108 @@ function deleteMedNote(key) {
     { id: medNoteId(key, child), child, medKey: key, note: '', deleted: true });
 }
 
+// ---------- przypomnienia o dawce ----------
+
+/* ------------------------------------------------------------------
+   Przypomnienie to STAŁE GODZINY W CIĄGU DOBY dla danego leku („8:00
+   i 20:00”) — nie odstęp od ostatniej dawki i nie jednorazowa data.
+   Dzwoni o ustalonej porze niezależnie od tego, kiedy była ostatnia
+   dawka: apka nie liczy dawek i nie podpowiada, kiedy wolno podać
+   kolejną (patrz README), więc nie ma czego tłumić ani przesuwać.
+
+   Należy do pary (osoba, lek), jak notatka, i `id` jest tak samo
+   WYLICZANY z tej pary — dwa telefony ustawiające ten sam harmonogram
+   trafiają w jeden wiersz, a nie robią dwóch.
+
+   W przeciwieństwie do powiadomień w Ustawieniach harmonogram SIĘ
+   SYNCHRONIZUJE: to dane o leczeniu dziecka, a nie ustawienie
+   urządzenia. Dzwoni na wszystkie telefony, które mają włączone
+   powiadomienia — także wtedy, gdy na tym go nie włączono.
+
+   `label` wysyłamy razem z godzinami, bo treść powiadomienia składa
+   SERWER, a z samego `medKey` („other:floxal”) wyszłaby nazwa małymi
+   literami.
+   ------------------------------------------------------------------ */
+const MED_REMINDER_MAX_TIMES = 8;
+const TIME_RE = /^([01][0-9]|2[0-3]):[0-5][0-9]$/;
+
+const medReminderId = (key, child) => (child || curChildId()) + '|' + key;
+
+// Harmonogram bieżącej osoby dla danego leku; `deleted` to brak.
+function medReminderOf(key) {
+  const r = state.medReminders[medReminderId(key)];
+  if (!r || r.deleted) return null;
+  const times = normalizeTimes(r.times);
+  return times.length ? { ...r, times } : null;
+}
+
+// Ta sama normalizacja co na serwerze: bez duplikatów, rosnąco, z limitem.
+function normalizeTimes(list) {
+  const seen = new Set();
+  for (const t of Array.isArray(list) ? list : []) {
+    if (typeof t === 'string' && TIME_RE.test(t)) seen.add(t);
+  }
+  return [...seen].sort().slice(0, MED_REMINDER_MAX_TIMES);
+}
+
+function commitMedReminder(r) {
+  state.medReminders[r.id] = r;
+  state.medRemindersPending[r.id] = r;
+  save();
+  render();
+  sync();
+}
+
+/* Jedno przejście dla każdej zmiany harmonogramu: dodania godziny,
+   usunięcia i przełącznika. `act()` daje dymek z „Cofnij” tak samo jak
+   przy każdym innym zapisie. */
+function saveMedReminder(key, times, enabled, label) {
+  const child = curChildId();
+  const clean = normalizeTimes(times);
+  act('medReminder', label,
+    {
+      id: medReminderId(key, child),
+      child,
+      medKey: key,
+      label: medReminderLabel(key),
+      times: clean,
+      enabled: !!enabled,
+      // Harmonogram bez godzin nie ma po co istnieć — tak samo to liczy serwer.
+      deleted: !clean.length,
+    });
+}
+
+// Pisownia nazwy z najnowszego podania — ta sama, którą widać na kafelku.
+function medReminderLabel(key) {
+  const m = lastMedOfKey(key);
+  return m ? labelOfMed(m) : key.replace(/^other:/, '');
+}
+
+function addMedReminderTime(key, time) {
+  if (!TIME_RE.test(time)) return;
+  const cur = medReminderOf(key);
+  const times = cur ? cur.times : [];
+  if (times.includes(time)) return;
+  if (times.length >= MED_REMINDER_MAX_TIMES) {
+    showToast('Więcej niż ' + MED_REMINDER_MAX_TIMES + ' godzin się nie zmieści.');
+    return;
+  }
+  saveMedReminder(key, [...times, time], cur ? cur.enabled : true, 'Dodano ' + time);
+}
+
+function removeMedReminderTime(key, time) {
+  const cur = medReminderOf(key);
+  if (!cur) return;
+  const times = cur.times.filter((t) => t !== time);
+  saveMedReminder(key, times, cur.enabled, times.length ? 'Usunięto ' + time : 'Usunięto przypomnienia');
+}
+
+function toggleMedReminder(key, on) {
+  const cur = medReminderOf(key);
+  if (!cur) return;
+  saveMedReminder(key, cur.times, on, on ? 'Przypomnienia włączone' : 'Przypomnienia wyłączone');
+}
+
 // ---------- objawy ----------
 
 // Kolejność decyduje o układzie przycisków — najczęstsze najwyżej.
@@ -594,7 +705,9 @@ async function sync() {
   const sentSymp = Object.values(state.sympPending);
   const sentKids = Object.values(state.kidsPending);
   const sentMedNotes = Object.values(state.medNotesPending);
-  if (sent.length || sentMeds.length || sentSymp.length || sentKids.length || sentMedNotes.length) {
+  const sentMedRem = Object.values(state.medRemindersPending);
+  if (sent.length || sentMeds.length || sentSymp.length || sentKids.length ||
+      sentMedNotes.length || sentMedRem.length) {
     setDot('busy');
   }
 
@@ -613,6 +726,8 @@ async function sync() {
         kidsChanges: sentKids,
         medNotesSince: state.medNotesRev,
         medNotesChanges: sentMedNotes,
+        medRemindersSince: state.medRemindersRev,
+        medRemindersChanges: sentMedRem,
       }),
     });
 
@@ -652,6 +767,12 @@ async function sync() {
         delete state.medNotesPending[n.id];
       }
     }
+    for (const r of sentMedRem) {
+      if (state.medRemindersPending[r.id] &&
+          JSON.stringify(state.medRemindersPending[r.id]) === JSON.stringify(r)) {
+        delete state.medRemindersPending[r.id];
+      }
+    }
     for (const e of data.events) state.events[e.id] = e;
     state.rev = data.rev;
     // Starszy serwer nie odeśle tych pól — wtedy zostawiamy stan bez zmian.
@@ -663,6 +784,10 @@ async function sync() {
     if (Number.isFinite(data.kidsRev)) state.kidsRev = data.kidsRev;
     if (Array.isArray(data.medNotes)) for (const n of data.medNotes) state.medNotes[n.id] = n;
     if (Number.isFinite(data.medNotesRev)) state.medNotesRev = data.medNotesRev;
+    if (Array.isArray(data.medReminders)) {
+      for (const r of data.medReminders) state.medReminders[r.id] = r;
+    }
+    if (Number.isFinite(data.medRemindersRev)) state.medRemindersRev = data.medRemindersRev;
 
     lastError = null;
     setDot('ok');
@@ -2425,6 +2550,64 @@ function renderMedInfo() {
     body.append(add);
   }
 
+  /* Przypomnienia o dawce. Sekcja jest obok notatki, bo jedno i drugie
+     dotyczy LEKU, a nie pojedynczej dawki. Pole godziny siedzi w osobnym
+     panelu (jak notatka) — wnętrze tego panelu jest przebudowywane przy
+     każdym renderze, więc otwarte pole znikałoby pod palcem. */
+  const przyp = medReminderOf(info.key);
+  const przypTytul = document.createElement('h4');
+  przypTytul.className = 'sheet-sub';
+  przypTytul.textContent = 'Przypomnienia';
+  body.append(przypTytul);
+
+  if (przyp) {
+    const row = document.createElement('label');
+    row.className = 'switch-row';
+    const span = document.createElement('span');
+    span.textContent = 'Dzwoń o tych godzinach';
+    const cb = document.createElement('input');
+    cb.type = 'checkbox';
+    cb.id = 'medRemToggle';
+    cb.checked = przyp.enabled;
+    row.append(span, cb);
+
+    const chips = document.createElement('div');
+    chips.className = 'chips rem-times' + (przyp.enabled ? '' : ' off');
+    for (const t of przyp.times) {
+      const chip = document.createElement('span');
+      chip.className = 'chip';
+      const name = document.createElement('span');
+      name.className = 'chip-name';
+      name.textContent = t;
+      const del = document.createElement('button');
+      del.type = 'button';
+      del.className = 'chip-del';
+      del.dataset.remDel = t;
+      del.setAttribute('aria-label', 'Usuń ' + t);
+      del.textContent = '×';
+      chip.append(name, del);
+      chips.append(chip);
+    }
+    body.append(row, chips);
+  }
+
+  /* Powiadomienia są per urządzenie, a harmonogram wspólny — mówimy to
+     wprost, ale NIE blokujemy ustawiania godzin: drugi rodzic może mieć
+     powiadomienia włączone i to u niego ma zadzwonić. */
+  if (!pushHere) {
+    const hint = document.createElement('p');
+    hint.className = 'hint';
+    hint.textContent = 'Na tym urządzeniu powiadomienia są wyłączone — godziny zapiszą się i zadzwonią tam, gdzie są włączone. Włączysz je w Ustawieniach (menu w prawym górnym rogu).';
+    body.append(hint);
+  }
+
+  const dodaj = document.createElement('button');
+  dodaj.type = 'button';
+  dodaj.className = 'link-btn';
+  dodaj.id = 'medRemAdd';
+  dodaj.textContent = przyp ? '+ Dodaj godzinę' : '+ Ustaw godzinę';
+  body.append(dodaj);
+
   const tytul = document.createElement('h4');
   tytul.className = 'sheet-sub';
   tytul.textContent = 'Historia podań';
@@ -2486,6 +2669,40 @@ function openMedInfoSheet(key) {
 function closeMedInfoSheet() {
   medInfoKey = null;
   $('medInfoSheet').classList.add('hidden');
+}
+
+/* ------------------------------------------------------------------
+   Wejście z powiadomienia. Service worker dokłada do adresu `?med=`
+   i `?child=`, a tu zamieniamy to na: przełącz osobę, wejdź na kartę
+   „Leki” i otwórz panel tego leku. Bez tego kliknięcie w „Floxal 20:00”
+   zostawiałoby użytkownika na ekranie startowym z pytaniem „to który?”.
+
+   Osoba to ustawienie urządzenia, więc przestawiamy ją tylko wtedy, gdy
+   przyszła w adresie i faktycznie istnieje.
+   ------------------------------------------------------------------ */
+function goToMed(key, child) {
+  if (!key) return;
+  if (child && allKids().some((k) => k.id === child)) {
+    ui.child = child;
+    saveUi();
+    applyTabVisibility();
+    render();
+  }
+  if (!curHiddenTabs().includes('meds')) activateTab('meds');
+  // Lek bez ani jednego podania nie ma panelu — wtedy zostaje sama karta.
+  openMedInfoSheet(key);
+}
+
+function openMedFromLink() {
+  let params;
+  try { params = new URL(location.href).searchParams; } catch { return; }
+  const key = params.get('med');
+  if (!key) return;
+  goToMed(key, params.get('child') || '');
+  /* Adres czyścimy, żeby odświeżenie strony nie otwierało panelu po raz
+     kolejny — a `replaceState` nie dokłada wpisu do historii, więc
+     systemowe „wstecz” dalej wychodzi z apki, a nie wraca tu. */
+  try { history.replaceState(null, '', location.pathname); } catch {}
 }
 
 /* ------------------------------------------------------------------
@@ -3062,8 +3279,57 @@ $('medInfoSheet').addEventListener('click', (ev) => {
    panel notatki o leku. */
 $('medInfoBody').addEventListener('click', (ev) => {
   if (ev.target.closest('#medNoteEdit')) return openMedNoteSheet(medInfoKey);
+  if (ev.target.closest('#medRemAdd')) return openMedRemSheet(medInfoKey);
+  const del = ev.target.closest('[data-rem-del]');
+  if (del) return removeMedReminderTime(medInfoKey, del.dataset.remDel);
   const li = ev.target.closest('li[data-med-id]');
   if (li) openMedSheet(li.dataset.medId);
+});
+
+// Przełącznik jest odbudowywany przy każdym renderze, więc słuchamy go
+// z delegacji — osobny `addEventListener` zginąłby razem z elementem.
+$('medInfoBody').addEventListener('change', (ev) => {
+  if (ev.target.id === 'medRemToggle') toggleMedReminder(medInfoKey, ev.target.checked);
+});
+
+/* Godzinę wpisuje się w OSOBNYM panelu, z tego samego powodu co notatkę:
+   pole wstawione w `medInfoBody` ginęłoby przy najbliższym renderze. */
+let medRemKey = null;
+
+function openMedRemSheet(key) {
+  if (!key) return;
+  medRemKey = key;
+  const info = medInfo(key);
+  $('medRemTitle').textContent = info ? 'Godzina — ' + info.name : 'Godzina';
+  const cur = medReminderOf(key);
+  $('medRemCount').textContent = cur
+    ? 'Ustawione: ' + cur.times.join(', ')
+    : 'Przypomnienie zadzwoni o tej godzinie codziennie.';
+  $('medRemTime').value = '08:00';
+  $('medRemErr').textContent = '';
+  $('medRemSheet').classList.remove('hidden');
+}
+
+const closeMedRemSheet = () => {
+  $('medRemSheet').classList.add('hidden');
+  medRemKey = null;
+};
+
+function saveMedRemSheet() {
+  if (!medRemKey) return closeMedRemSheet();
+  const v = $('medRemTime').value;
+  if (!TIME_RE.test(v)) {
+    $('medRemErr').textContent = 'Podaj godzinę.';
+    return;
+  }
+  addMedReminderTime(medRemKey, v);
+  closeMedRemSheet();
+}
+
+$('medRemCancel').addEventListener('click', closeMedRemSheet);
+$('medRemSave').addEventListener('click', saveMedRemSheet);
+$('medRemSheet').addEventListener('click', (ev) => {
+  if (ev.target.id === 'medRemSheet') closeMedRemSheet();
 });
 
 $('medNoteCancel').addEventListener('click', closeMedNoteSheet);
@@ -3566,6 +3832,20 @@ const pushSupported = () =>
 
 let pushBusy = false;
 
+/* Czy powiadomienia działają NA TYM urządzeniu. Panel leku musi to
+   wiedzieć, żeby napisać jednym zdaniem, że godziny zadzwonią gdzie
+   indziej — a sprawdzenie subskrypcji jest asynchroniczne, więc render
+   (synchroniczny, co minutę) czyta gotową flagę. */
+let pushHere = false;
+
+async function refreshPushHere() {
+  const sub = await currentPushSub();
+  const next = !!sub;
+  if (next === pushHere) return;
+  pushHere = next;
+  if (medInfoKey) renderMedInfo();
+}
+
 // Klucz publiczny VAPID przychodzi z serwera w base64url; `subscribe()`
 // chce surowych bajtów. Na sztywno go nie zaszywamy — produkcja ma inny
 // niż środowisko lokalne.
@@ -3600,6 +3880,7 @@ async function renderPushState() {
     toggle.checked = false;
     toggle.disabled = true;
     test.disabled = true;
+    pushHere = false;
     state.textContent = 'Ta przeglądarka nie obsługuje powiadomień push.';
     return;
   }
@@ -3608,11 +3889,13 @@ async function renderPushState() {
     toggle.checked = false;
     toggle.disabled = true;
     test.disabled = true;
+    pushHere = false;
     state.textContent = 'Zablokowane w przeglądarce. Apka nie może poprosić o zgodę drugi raz — trzeba ją odblokować w ustawieniach przeglądarki dla tej strony (ikona obok adresu → Powiadomienia).';
     return;
   }
 
   const sub = await currentPushSub();
+  pushHere = !!sub;
   toggle.disabled = pushBusy;
   toggle.checked = !!sub;
   test.disabled = !sub || pushBusy;
@@ -3729,6 +4012,8 @@ applyTabVisibility();
 showApp();
 sync();
 loadSuggestions();
+refreshPushHere();
+openMedFromLink();
 
 /* Zegary tykają co sekundę, ale pełne przerysowanie dopiero na zmianie
    minuty — reszta interfejsu i tak operuje na minutach. */
@@ -3746,4 +4031,11 @@ setInterval(() => { if (!document.hidden) sync(); }, 15000);
 
 if ('serviceWorker' in navigator) {
   window.addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));
+  // Kliknięcie w powiadomienie przy JUŻ otwartym oknie przychodzi
+  // wiadomością — przeładowanie zabrałoby użytkownikowi to, co miał
+  // na ekranie.
+  navigator.serviceWorker.addEventListener('message', (ev) => {
+    const d = ev.data || {};
+    if (d.type === 'open-med' && d.medKey) goToMed(d.medKey, d.child);
+  });
 }

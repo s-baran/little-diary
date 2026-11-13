@@ -4,7 +4,9 @@ Dzienniczek dziecka jako PWA. Prywatna apka na dwa telefony — sen, leki i prze
 
 Trzy zakładki: **Sen** (przycisk zaśnięcia, licznik, sen nocny/drzemki, sumy dobowe i rozwijana lista 14 dni z pojedynczymi wpisami), **Leki** (podania i odstępy między dawkami tego samego preparatu) oraz **Przebieg Choroby** (objawy jednym tapnięciem, temperatura z wykresem, wspólna oś czasu z lekami i podsumowanie dla pediatry). Karty można ukrywać w ustawieniach pod hamburgerem — per urządzenie. Instaluje się przez „Dodaj do ekranu początkowego" — bez App Store, bez podpisów Apple, bez konta developerskiego.
 
-Apka **tylko zapisuje fakty**. Nie liczy dawek, nie podpowiada, kiedy wolno podać kolejną, nie interpretuje objawów i nie ostrzega przed niczym — to świadoma decyzja, bo takie podpowiedzi byłyby poradą medyczną. Linie na wykresie temperatury są wyłącznie podziałką, nie progiem alarmowym.
+Apka **zapisuje fakty i odtwarza ustawienia użytkownika — nic więcej**. Nie liczy dawek, nie podpowiada, kiedy wolno podać kolejną, nie interpretuje objawów i nie ostrzega przed niczym — to świadoma decyzja, bo takie podpowiedzi byłyby poradą medyczną. Linie na wykresie temperatury są wyłącznie podziałką, nie progiem alarmowym.
+
+Jedyny wyjątek od „tylko zapisuje” to **przypomnienia o dawce**, a i one niczego nie liczą: dzwonią o godzinach, które użytkownik sam wpisał, i o żadnych innych. Nie są wyliczane z odstępów między dawkami, nie przesuwają się po podaniu leku i nie milkną, gdy dawka już była — apka odtwarza ustawienie, a nie doradza. Treść powiadomienia mówi więc „Przypomnienie na 20:00”, a nigdy „czas podać” czy „pora na dawkę”.
 
 ## Dlaczego PWA, a nie apka natywna
 
@@ -94,7 +96,8 @@ Jeden endpoint `POST /api/sync` robi wszystko: przyjmuje zmiany i zwraca wszystk
 
 ```json
 { "since": 42, "changes": [], "medsSince": 7, "medsChanges": [], "sympSince": 3, "sympChanges": [],
-  "kidsSince": 3, "kidsChanges": [], "medNotesSince": 2, "medNotesChanges": [] }
+  "kidsSince": 3, "kidsChanges": [], "medNotesSince": 2, "medNotesChanges": [],
+  "medRemindersSince": 1, "medRemindersChanges": [] }
 ```
 
 Wszystkie rodzaje zapisują się w **jednej transakcji** — odrzucenie jednego wpisu cofa całą paczkę. Inaczej telefon uznałby część kolejki za wysłaną, choć nie trafiła do bazy.
@@ -113,7 +116,7 @@ Endpoint logowania ma limit 10 nieudanych prób na IP w 10 minut — to on, a ni
 
 ### Powiadomienia push
 
-Na razie jest sam **fundament**: serwer umie obudzić przeglądarkę, a service worker pokazuje z tego powiadomienie. Przypomnień o dawkach, harmonogramu ani ustawiania godzin tu nie ma — to osobny etap.
+Serwer umie obudzić przeglądarkę, a service worker pokazuje z tego powiadomienie. Na tym fundamencie stoją **przypomnienia o dawce** (osobna sekcja niżej).
 
 **VAPID bez biblioteki.** Apka ma zero zależności npm, a VAPID to w całości JWT podpisany ES256 na krzywej P-256, czyli `node:crypto` i dwie linijki base64url — `web-push` nie wniósłby tu nic poza zależnością. Do każdego żądania idzie nagłówek `Authorization: vapid t=<JWT>, k=<klucz publiczny>`; `aud` to origin endpointu subskrypcji, `exp` jest 12 h do przodu (limit specyfikacji to 24 h), a `sub` to **adres apki `https://example.com/sen/`, a nie e-mail** — usługa push dostaje ten nagłówek przy każdym powiadomieniu i adres rodzica nie ma czego tam szukać.
 
@@ -136,7 +139,32 @@ push_subs(endpoint TEXT PK, p256dh TEXT, auth TEXT, created INTEGER)
 
 Adres endpointu jest unikalny per urządzenie i przeglądarka, więc jest kluczem głównym: ponowny zapis tej samej subskrypcji aktualizuje wiersz zamiast robić duplikat.
 
-Endpointy (autoryzacja ciasteczkiem, tak jak reszta `/api`): `GET /api/push/key`, `POST /api/push/subscribe`, `POST /api/push/unsubscribe`, `POST /api/push/test`.
+Endpointy (autoryzacja ciasteczkiem, tak jak reszta `/api`): `GET /api/push/key`, `POST /api/push/subscribe`, `POST /api/push/unsubscribe`, `POST /api/push/test`, `POST /api/push/pending`.
+
+### Przypomnienia o dawce
+
+Przypomnienie to **stałe godziny w ciągu doby** dla danego leku — „8:00 i 20:00”. Nie odstęp od ostatniej dawki, nie jednorazowa data. Należy do pary (osoba, lek) i jest identyfikowane tym samym `medKey` co notatka. Godziny ustawia się w panelu szczegółów leku, obok notatki; pole godziny siedzi w **osobnym panelu**, bo wnętrze panelu leku jest przebudowywane przy każdym renderze.
+
+**Przypomnienie dzwoni o ustalonej porze niezależnie od tego, kiedy była ostatnia dawka.** Nie jest tłumione po podaniu leku, nie przesuwa się i nie liczy odstępów — to byłaby logika dawkowania, której ta apka świadomie nie ma. Gdyby przypomnienie milczało, bo „dawka już była”, apka zaczęłaby rozstrzygać, czy wolno podać kolejną. Nie rozstrzyga.
+
+**Przypomnienia się synchronizują** — to dane o leczeniu dziecka, a nie ustawienie urządzenia, więc dzwonią na **wszystkie** zapisane subskrypcje. Same powiadomienia zostają per urządzenie: godziny można ustawić na telefonie, który powiadomień nie ma włączonych, i zadzwonią tam, gdzie są włączone (panel mówi to jednym zdaniem i nie blokuje ustawiania).
+
+```
+med_reminders(id TEXT PK, child TEXT, med_key TEXT, label TEXT, times TEXT, enabled INTEGER, deleted INTEGER, rev INTEGER)  UNIQUE(child, med_key)
+med_reminder_fires(id TEXT PK, day TEXT, at TEXT, child TEXT, med_key TEXT, label TEXT, fired INTEGER)
+```
+
+`id` jest **wyliczany** z pary jako `child + '|' + med_key`, dokładnie z tego samego powodu co w notatkach: dwa telefony ustawiające ten sam harmonogram mają trafić w jeden wiersz. `times` to lista `HH:MM` po przecinku, normalizowana po stronie serwera (bez duplikatów, rosnąco, najwyżej 8 pozycji) — więc dwa telefony zapisujące te same godziny w innej kolejności dają identyczny wiersz. `label` trzyma pisownię nazwy leku, bo treść powiadomienia składa serwer, a z `other:floxal` wyszłaby nazwa małymi literami. Harmonogram bez ani jednej godziny jest zapisywany jako `deleted`.
+
+**Strefa czasowa to miejsce, w którym taka funkcja cicho się psuje.** Kontener chodzi na UTC, a „20:00” znaczy 20:00 czasu polskiego — czyli 19:00 UTC zimą i 18:00 UTC latem. Żadnej ręcznej arytmetyki na godzinach i żadnego stałego `+1`: jedynym źródłem prawdy jest baza stref czasowych w Node, czytana przez `Intl.DateTimeFormat` z `timeZone: 'Europe/Warsaw'`. `tzOffset(ts)` liczy przesunięcie **dla danej chwili**, a `tzStamp(y, m, d, hh, mm)` idzie ze ściany zegara na znacznik UTC w dwóch przebiegach — drugi poprawia przesunięcie policzone w złym punkcie osi, co ma znaczenie właśnie w dniu zmiany czasu. Dzień, od którego zależy „czy ta godzina już była dzisiaj”, jest też **lokalny**, nie UTC: o 00:30 czasu polskiego trwa już następny dzień, choć w UTC jeszcze poprzedni.
+
+Dwa dni w roku są nietypowe z definicji i tak zostają: w ostatnią niedzielę marca godzina `02:00–02:59` nie istnieje (przypomnienie wypada o równoważnej chwili), a w ostatnią niedzielę października wypada dwa razy — bierzemy drugie wystąpienie, a znacznik dnia pilnuje, żeby nie zadzwoniło dwukrotnie.
+
+**Pętla i podwójne odpalenie.** Serwer sprawdza co 30 s, które godziny są wymagalne. Przed wysłaniem zakłada wiersz w `med_reminder_fires` na kluczu `(osoba, lek, godzina, dzień lokalny)` przez `ON CONFLICT DO NOTHING`: wysyła ten, kto ten wiersz założył. Wiersz siedzi w bazie, więc **przeżywa restart kontenera** — po restarcie ta sama godzina nie dzwoni drugi raz tego samego dnia.
+
+**Brak lawiny po przestoju.** Wymagalna jest tylko godzina z ostatnich **10 minut**; starsza zostaje pominięta. Kontener wyłączony na kilka godzin nie wysyła więc po starcie wszystkich zaległych przypomnień naraz. Pominięta godzina dostaje wiersz z `fired = 0`, więc trafia do logu **raz**, a nie przy każdym przebiegu pętli. Gdy nie ma ani jednej subskrypcji, nic nie leci.
+
+**Treść powiadomienia.** Push jest bez treści, więc service worker dopytuje `POST /api/push/pending` z własnym adresem subskrypcji (`pushManager.getSubscription()`); serwer po nim rozpoznaje urządzenie, a nieznany adres dostaje tekst neutralny. Odpowiedź to `{ title, body, pending, child?, medKey? }`. Jedno przypomnienie daje `Floxal` / `Przypomnienie na 20:00` (z imieniem po kropce, gdy dzieci jest więcej niż jedno), kilka z tej samej minuty składa się w jedno powiadomienie z listą. Liczy się tylko ostatnie 5 minut — push bez czekającego przypomnienia (np. testowy) albo brak sieci daje `Dzienniczek` / `Powiadomienie z Dzienniczka.`, nigdy treść sprzed godziny. Kliknięcie otwiera apkę od razu na panelu tego leku (`?med=`, a przy już otwartym oknie wiadomość do karty, żeby jej nie przeładować).
 
 ## Uruchomienie lokalnie
 

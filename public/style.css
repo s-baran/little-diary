@@ -737,6 +737,27 @@ body.sleeping .toggle { background: var(--awake); }
    bez tego siedziałby pod nim. */
 #medNoteSheet { z-index: 50; }
 
+/* ---------- przypomnienia o dawce ---------- */
+
+/* Godziny jako chipy — ta sama forma co podpowiedzi nazw, bo to też
+   krótka lista z krzyżykiem do usunięcia. */
+.chips.rem-times { margin-top: 10px; }
+
+/* Wyłączony zestaw dalej widać (godziny zostają ustawione), ale ma być
+   jasne, że nic nie zadzwoni. */
+.chips.rem-times.off { opacity: .5; }
+
+/* `.link-btn` jest wyrównany do tekstu, więc potrzebuje tylko odstępu —
+   tak samo jak przycisk notatki wyżej. */
+#medRemAdd { margin-top: 10px; }
+
+/* Panel godziny otwiera się nad pełnoekranowym panelem leku. */
+#medRemSheet { z-index: 50; }
+
+/* Pole czasu dziedziczy wygląd pozostałych pól w arkuszach; sam widget
+   zegara przeglądarki zostaje jej własny. */
+#medRemTime { color-scheme: dark; }
+
 .sheet-box textarea {
   display: block;
   width: 100%;
