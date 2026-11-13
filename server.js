@@ -746,9 +746,12 @@ async function pushTo(endpoint) {
   }
 }
 
-async function pushToAll() {
+async function pushToAll(onlyEndpoint) {
   const out = { sent: 0, failed: 0, gone: 0 };
-  for (const row of selectSubs.all()) {
+  const rows = onlyEndpoint
+    ? selectSubs.all().filter((r) => r.endpoint === onlyEndpoint)
+    : selectSubs.all();
+  for (const row of rows) {
     const r = await pushTo(row.endpoint);
     if (r.ok) out.sent += 1;
     else if (r.gone) out.gone += 1;
@@ -1079,10 +1082,17 @@ const server = http.createServer(async (req, res) => {
       return json(res, 200, { ok: true });
     }
 
-    // Jedyny sposob, zeby sprawdzic caly tor: przegladarka -> baza ->
-    // usluga push -> service worker. Leci do WSZYSTKICH subskrypcji.
+    /* Jedyny sposob, zeby sprawdzic caly tor: przegladarka -> baza ->
+       usluga push -> service worker. Klient podaje swoj endpoint, zeby
+       test nie obudzil drugiego telefonu w domu; bez niego lecimy do
+       wszystkich, bo lepiej zadzwonic za szeroko niz wcale. */
     if (urlPath === '/api/push/test' && req.method === 'POST') {
-      const out = await pushToAll();
+      let only = null;
+      try {
+        const body = JSON.parse(await readBody(req, 16 * 1024) || '{}');
+        if (typeof body.endpoint === 'string' && body.endpoint) only = body.endpoint;
+      } catch { /* brak ciala albo smieci — wysylamy do wszystkich */ }
+      const out = await pushToAll(only);
       return json(res, 200, out);
     }
 

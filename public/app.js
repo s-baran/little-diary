@@ -3693,7 +3693,14 @@ async function sendTestPush() {
   $('pushTest').disabled = true;
   $('menuErr').textContent = '';
   try {
-    const res = await fetch('api/push/test', { method: 'POST' });
+    // Celujemy w to urzadzenie, zeby test nie zadzwonil u drugiego rodzica.
+    const reg = await navigator.serviceWorker.getRegistration();
+    const sub = reg ? await reg.pushManager.getSubscription() : null;
+    const res = await fetch('api/push/test', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ endpoint: sub ? sub.endpoint : '' }),
+    });
     if (!res.ok) throw new Error('HTTP ' + res.status);
     const out = await res.json();
     showToast(out.sent
