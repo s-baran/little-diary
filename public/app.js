@@ -3278,6 +3278,9 @@ function openMenu() {
   }
   $('menuErr').textContent = '';
   $('menuSheet').classList.remove('hidden');
+  // Stan zgody mogl sie zmienic w ustawieniach przegladarki, poza apka -
+  // odczytujemy go przy kazdym otwarciu panelu, a nie raz na start.
+  renderPushState();
 }
 
 const closeMenu = () => $('menuSheet').classList.add('hidden');
@@ -3544,6 +3547,169 @@ $('password').addEventListener('keydown', (ev) => { if (ev.key === 'Enter') doLo
 
 document.addEventListener('visibilitychange', () => { if (!document.hidden) sync(); });
 window.addEventListener('online', sync);
+
+// ---------- powiadomienia push ----------
+
+/* Subskrypcja push jest własnością TEJ przeglądarki na TYM urządzeniu —
+   przeglądarka wiąże ją z instalacją service workera, a nie z kontem.
+   Dlatego nic z tego nie idzie do `sen.ui` ani do synchronizacji: stanem
+   jest to, co zwróci `pushManager.getSubscription()`, a serwer trzyma
+   listę adresów urządzeń. Włączenie na telefonie nie włącza na laptopie.
+
+   Zgody prosimy WYŁĄCZNIE z kliknięcia w przełącznik. Przeglądarki
+   odrzucają `requestPermission()` bez gestu użytkownika (na iOS bez
+   wyjątków), a odmowa nie da się już cofnąć z kodu — drugiego pytania
+   nie będzie. */
+
+const pushSupported = () =>
+  'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+
+let pushBusy = false;
+
+// Klucz publiczny VAPID przychodzi z serwera w base64url; `subscribe()`
+// chce surowych bajtów. Na sztywno go nie zaszywamy — produkcja ma inny
+// niż środowisko lokalne.
+function b64urlToBytes(s) {
+  const pad = '='.repeat((4 - (s.length % 4)) % 4);
+  const raw = atob((s + pad).replace(/-/g, '+').replace(/_/g, '/'));
+  const out = new Uint8Array(raw.length);
+  for (let i = 0; i < raw.length; i += 1) out[i] = raw.charCodeAt(i);
+  return out;
+}
+
+async function currentPushSub() {
+  if (!pushSupported()) return null;
+  try {
+    const reg = await navigator.serviceWorker.getRegistration();
+    return reg ? await reg.pushManager.getSubscription() : null;
+  } catch {
+    return null;
+  }
+}
+
+/* Trzy stany, które użytkownik musi rozróżnić: wyłączone (da się włączyć),
+   włączone, zablokowane w przeglądarce (apka jest bezsilna). Czwarty —
+   brak obsługi push w ogóle — też musi dać czytelny komunikat, a nie
+   wyjątek: w tej apce panel Ustawień nie ma prawa się wywrócić. */
+async function renderPushState() {
+  const toggle = $('pushToggle');
+  const state = $('pushState');
+  const test = $('pushTest');
+
+  if (!pushSupported()) {
+    toggle.checked = false;
+    toggle.disabled = true;
+    test.disabled = true;
+    state.textContent = 'Ta przeglądarka nie obsługuje powiadomień push.';
+    return;
+  }
+
+  if (Notification.permission === 'denied') {
+    toggle.checked = false;
+    toggle.disabled = true;
+    test.disabled = true;
+    state.textContent = 'Zablokowane w przeglądarce. Apka nie może poprosić o zgodę drugi raz — trzeba ją odblokować w ustawieniach przeglądarki dla tej strony (ikona obok adresu → Powiadomienia).';
+    return;
+  }
+
+  const sub = await currentPushSub();
+  toggle.disabled = pushBusy;
+  toggle.checked = !!sub;
+  test.disabled = !sub || pushBusy;
+  state.textContent = sub
+    ? 'Włączone na tym urządzeniu.'
+    : 'Wyłączone na tym urządzeniu.';
+}
+
+async function enablePush() {
+  // `requestPermission` MUSI polecieć w tym samym zdarzeniu co klik —
+  // dlatego jest pierwsze, przed jakimkolwiek `await` po sieci.
+  const perm = await Notification.requestPermission();
+  if (perm !== 'granted') {
+    $('menuErr').textContent = perm === 'denied'
+      ? 'Przeglądarka zablokowała powiadomienia.'
+      : 'Bez zgody przeglądarki nie da się ich włączyć.';
+    return;
+  }
+
+  const reg = await navigator.serviceWorker.ready;
+  const res = await fetch('api/push/key');
+  if (!res.ok) throw new Error('HTTP ' + res.status);
+  const { key } = await res.json();
+  if (!key) throw new Error('brak klucza');
+
+  const sub = await reg.pushManager.subscribe({
+    userVisibleOnly: true,
+    applicationServerKey: b64urlToBytes(key),
+  });
+
+  const saved = await fetch('api/push/subscribe', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(sub.toJSON()),
+  });
+  // Subskrypcja, o której serwer nie wie, jest martwa — wycofujemy ją
+  // w przeglądarce, żeby przełącznik nie kłamał, że jest włączona.
+  if (!saved.ok) {
+    try { await sub.unsubscribe(); } catch {}
+    throw new Error('HTTP ' + saved.status);
+  }
+}
+
+async function disablePush() {
+  const sub = await currentPushSub();
+  if (!sub) return;
+  // Najpierw serwer: gdyby padła sieć, zostaje subskrypcja w przeglądarce
+  // (czyli stan „włączone”), a nie cisza przy wpisie wciąż w bazie.
+  const res = await fetch('api/push/unsubscribe', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ endpoint: sub.endpoint }),
+  });
+  if (!res.ok) throw new Error('HTTP ' + res.status);
+  try { await sub.unsubscribe(); } catch {}
+}
+
+async function togglePush(on) {
+  if (pushBusy) return;
+  pushBusy = true;
+  $('pushToggle').disabled = true;
+  $('menuErr').textContent = '';
+  try {
+    if (on) await enablePush();
+    else await disablePush();
+  } catch (err) {
+    $('menuErr').textContent = 'Nie udało się zmienić powiadomień.';
+    console.error('push', err);
+  } finally {
+    pushBusy = false;
+    await renderPushState();
+  }
+}
+
+async function sendTestPush() {
+  if (pushBusy) return;
+  pushBusy = true;
+  $('pushTest').disabled = true;
+  $('menuErr').textContent = '';
+  try {
+    const res = await fetch('api/push/test', { method: 'POST' });
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    const out = await res.json();
+    showToast(out.sent
+      ? 'Wysłano testowe powiadomienie.'
+      : 'Nie ma komu wysłać — włącz powiadomienia na tym urządzeniu.');
+  } catch (err) {
+    $('menuErr').textContent = 'Nie udało się wysłać powiadomienia.';
+    console.error('push test', err);
+  } finally {
+    pushBusy = false;
+    await renderPushState();
+  }
+}
+
+$('pushToggle').addEventListener('change', (ev) => togglePush(ev.target.checked));
+$('pushTest').addEventListener('click', sendTestPush);
 
 // ---------- start ----------
 

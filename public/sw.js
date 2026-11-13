@@ -38,3 +38,46 @@ self.addEventListener('fetch', (e) => {
       .catch(() => caches.match(req).then((hit) => hit || caches.match('./index.html')))
   );
 });
+
+/* ---------- powiadomienia ----------
+
+   Serwer wysyła push BEZ treści (świadoma decyzja — patrz README), więc
+   zdarzenie `push` nie ma czego rozpakowywać. Na etapie 1 pokazujemy stały,
+   neutralny tekst: chodzi o potwierdzenie, że cały tor działa. Treść
+   zależną od przypomnienia dołoży etap 2 — wtedy service worker dopyta
+   serwer zwykłym `fetch` do /api.
+
+   Przeglądarka WYMAGA, żeby każdy odebrany push pokazał powiadomienie —
+   milczące odebranie kończy się systemowym „ta strona działa w tle”
+   i po kilku razach odebraniem zgody. Dlatego pokazujemy je zawsze. */
+
+const NOTIF_TAG = 'sen-push';
+
+self.addEventListener('push', (e) => {
+  e.waitUntil(
+    self.registration.showNotification('Dzienniczek', {
+      body: 'Masz powiadomienie z Dzienniczka.',
+      icon: './icon-192-v2.png',
+      badge: './icon-192-v2.png',
+      // Jeden tag: kilka sygnałów pod rząd nie zasypie ekranu blokady
+      // stosem identycznych powiadomień.
+      tag: NOTIF_TAG,
+      renotify: true,
+    })
+  );
+});
+
+/* Kliknięcie ma przywołać okno apki, jeśli gdzieś już jest otwarte —
+   otwieranie drugiej karty obok istniejącej byłoby irytujące. Dopiero gdy
+   nie ma żadnej, otwieramy nową pod zakresem service workera. */
+self.addEventListener('notificationclick', (e) => {
+  e.notification.close();
+  e.waitUntil((async () => {
+    const scope = self.registration.scope;
+    const all = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+    for (const c of all) {
+      if (c.url.startsWith(scope) && 'focus' in c) return c.focus();
+    }
+    return self.clients.openWindow(scope);
+  })());
+});

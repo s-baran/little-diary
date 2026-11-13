@@ -565,6 +565,198 @@ if (!suggestionsExisted) {
   if (seed.length) console.log('podpowiedzi: zaimportowano ' + seed.length + ' wpisow z historii');
 }
 
+// ---------- powiadomienia push ----------
+
+/* Etap 1: sam "wodociag". Serwer umie wyslac do przegladarki SYGNAL push
+   (bez tresci), a service worker pokazuje z niego powiadomienie. Zadnych
+   przypomnien ani harmonogramu - to osobny etap.
+
+   Dlaczego bez biblioteki: apka ma zero zaleznosci npm, a VAPID to w calosci
+   JWT podpisany ES256, czyli `node:crypto` i dwie linie base64url.
+
+   Dlaczego bez TRESCI: powiadomienie z trescia trzeba zaszyfrowac aes128gcm
+   (ECDH z kluczem p256dh urzadzenia + HKDF z `auth`). To ~150 linii drobnej
+   kryptografii, w ktorej blad nie wywala sie glosno, tylko cicho zamienia
+   powiadomienia w nic. Wysylamy wiec puste zadanie, a szczegoly service
+   worker dopyta zwyklym `fetch` do /api, juz po zalogowanej sesji.
+
+   Klucze p256dh/auth mimo tego ZAPISUJEMY - bez nich dolozenie tresci
+   w przyszlosci znaczyloby ponowna subskrypcje na kazdym urzadzeniu. */
+
+db.exec(`
+  CREATE TABLE IF NOT EXISTS push_keys (
+    id          TEXT PRIMARY KEY,
+    public_key  TEXT NOT NULL,
+    private_key TEXT NOT NULL,
+    created     INTEGER NOT NULL
+  );
+`);
+
+/* Adres endpointu jest unikalny per urzadzenie i przegladarka, wiec jest
+   tu kluczem glownym - ponowny zapis tej samej subskrypcji aktualizuje
+   wiersz zamiast robic duplikat. Subskrypcja NIE ma klucza `child`:
+   nie jest wpisem w dzienniczku, tylko adresem urzadzenia. Komu i o czym
+   ma dzwonic, rozstrzygnie etap 2. */
+db.exec(`
+  CREATE TABLE IF NOT EXISTS push_subs (
+    endpoint TEXT PRIMARY KEY,
+    p256dh   TEXT NOT NULL DEFAULT '',
+    auth     TEXT NOT NULL DEFAULT '',
+    created  INTEGER NOT NULL
+  );
+`);
+
+const b64url = (buf) => Buffer.from(buf).toString('base64url');
+
+/* Klucz publiczny VAPID leci do klienta jako 65 bajtow nieskompresowanego
+   punktu P-256 (0x04 || x || y) w base64url - dokladnie w tej postaci
+   `applicationServerKey` oczekuje go w przegladarce. */
+function rawPublicKey(publicKey) {
+  const jwk = publicKey.export({ format: 'jwk' });
+  return Buffer.concat([
+    Buffer.from([4]),
+    Buffer.from(jwk.x, 'base64url'),
+    Buffer.from(jwk.y, 'base64url'),
+  ]);
+}
+
+/* Para kluczy musi przezyc restart kontenera, inaczej wszystkie subskrypcje
+   na telefonach staja sie bezuzyteczne: przegladarka wiaze subskrypcje
+   z kluczem publicznym z chwili zapisu.
+
+   Pierwszenstwo maja zmienne srodowiskowe - jesli kiedys trzeba bedzie
+   trzymac klucze poza baza, wystarczy je ustawic. Jesli ich nie ma, para
+   powstaje RAZ i laduje w bazie: na serwerze nie ma gita ani wygodnej
+   edycji `.env`, a reczne wklejanie kluczy przy pierwszym wdrozeniu to
+   dokladnie ten rodzaj kroku, o ktorym sie zapomina.
+
+   Klucz PRYWATNY nie opuszcza serwera: nie ma go w zadnej odpowiedzi HTTP
+   ani w `public/`. Baza siedzi w woluminie `data/`, poza repozytorium. */
+const vapid = (() => {
+  const envPub = (process.env.VAPID_PUBLIC_KEY || '').trim();
+  const envPriv = (process.env.VAPID_PRIVATE_KEY || '').trim();
+  const readPriv = (b64) => crypto.createPrivateKey({
+    key: Buffer.from(b64, 'base64url'),
+    format: 'der',
+    type: 'pkcs8',
+  });
+
+  if (envPub && envPriv) {
+    return { publicKey: envPub, privateKey: readPriv(envPriv), source: 'env' };
+  }
+
+  const row = db.prepare('SELECT public_key, private_key FROM push_keys WHERE id = ?').get('vapid');
+  if (row) {
+    return { publicKey: row.public_key, privateKey: readPriv(row.private_key), source: 'db' };
+  }
+
+  const pair = crypto.generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
+  const pub = b64url(rawPublicKey(pair.publicKey));
+  const priv = b64url(pair.privateKey.export({ format: 'der', type: 'pkcs8' }));
+  db.prepare('INSERT INTO push_keys (id, public_key, private_key, created) VALUES (?, ?, ?, ?)')
+    .run('vapid', pub, priv, Date.now());
+  console.log('push: wygenerowano nowa pare kluczy VAPID i zapisano w bazie');
+  return { publicKey: pub, privateKey: pair.privateKey, source: 'db' };
+})();
+
+/* `sub` to adres apki, a NIE e-mail. Usluga push (Google, Mozilla) dostaje
+   go przy kazdym powiadomieniu, a adres uzytkownika nie ma czego tam
+   szukac - specyfikacja dopuszcza i https:, i mailto:. */
+const VAPID_SUB = 'https://example.com/sen/';
+const VAPID_TTL_S = 12 * 3600;   // `exp` nie moze byc dalej niz 24 h
+
+/* Naglowek: `Authorization: vapid t=<JWT>, k=<klucz publiczny>`.
+
+   PULAPKA: `crypto.sign` dla ECDSA domyslnie zwraca podpis w DER (sekwencja
+   ASN.1, 70-72 bajty). JWS wymaga postaci surowej, czyli r||s po 32 bajty.
+   Bez `dsaEncoding: 'ieee-p1363'` podpis jest poprawny matematycznie, ale
+   usluga push odrzuca go z 401 - i to jest miejsce, w ktorym takie
+   implementacje najczesciej cicho nie dzialaja. */
+function vapidHeader(endpoint) {
+  const aud = new URL(endpoint).origin;
+  const header = b64url(JSON.stringify({ typ: 'JWT', alg: 'ES256' }));
+  const payload = b64url(JSON.stringify({
+    aud,
+    exp: Math.floor(Date.now() / 1000) + VAPID_TTL_S,
+    sub: VAPID_SUB,
+  }));
+  const signingInput = header + '.' + payload;
+  const sig = crypto.sign('sha256', Buffer.from(signingInput), {
+    key: vapid.privateKey,
+    dsaEncoding: 'ieee-p1363',
+  });
+  return 'vapid t=' + signingInput + '.' + b64url(sig) + ', k=' + vapid.publicKey;
+}
+
+const insertSub = db.prepare(`
+  INSERT INTO push_subs (endpoint, p256dh, auth, created)
+  VALUES (?, ?, ?, ?)
+  ON CONFLICT(endpoint) DO UPDATE SET
+    p256dh = excluded.p256dh,
+    auth = excluded.auth
+`);
+const deleteSub = db.prepare('DELETE FROM push_subs WHERE endpoint = ?');
+const selectSubs = db.prepare('SELECT endpoint FROM push_subs');
+
+const PUSH_B64_RE = /^[A-Za-z0-9_-]{0,255}$/;
+
+function validateSubscription(s) {
+  if (!s || typeof s !== 'object') return 'brak obiektu';
+  if (typeof s.endpoint !== 'string' || s.endpoint.length > 1024) return 'zly endpoint';
+  let u;
+  try { u = new URL(s.endpoint); } catch { return 'zly endpoint'; }
+  if (u.protocol !== 'https:') return 'endpoint musi byc https';
+  const keys = s.keys || {};
+  if (keys.p256dh != null && !PUSH_B64_RE.test(String(keys.p256dh))) return 'zly p256dh';
+  if (keys.auth != null && !PUSH_B64_RE.test(String(keys.auth))) return 'zly auth';
+  return null;
+}
+
+/* Jedno zadanie do uslugi push. Puste cialo, wiec same naglowki.
+
+   404 albo 410 od uslugi znaczy, ze subskrypcja jest martwa (apka
+   odinstalowana, zgoda odwolana) - wtedy kasujemy wiersz, bo inaczej baza
+   puchlaby adresami, pod ktore nikt nie odbiera. Kazdy inny blad tylko
+   logujemy: chwilowa awaria uslugi push nie moze kasowac dzialajacych
+   subskrypcji ani wywracac calej wysylki. */
+async function pushTo(endpoint) {
+  try {
+    const res = await fetch(endpoint, {
+      method: 'POST',
+      headers: {
+        'Authorization': vapidHeader(endpoint),
+        'TTL': '3600',
+        'Content-Length': '0',
+        'Urgency': 'normal',
+      },
+    });
+    if (res.status === 404 || res.status === 410) {
+      deleteSub.run(endpoint);
+      console.log('push: subskrypcja martwa (HTTP ' + res.status + '), skasowana');
+      return { ok: false, status: res.status, gone: true };
+    }
+    if (!res.ok) {
+      console.error('push: usluga odrzucila zadanie, HTTP ' + res.status);
+      return { ok: false, status: res.status, gone: false };
+    }
+    return { ok: true, status: res.status, gone: false };
+  } catch (err) {
+    console.error('push: wysylka nieudana', err && err.message ? err.message : err);
+    return { ok: false, status: 0, gone: false };
+  }
+}
+
+async function pushToAll() {
+  const out = { sent: 0, failed: 0, gone: 0 };
+  for (const row of selectSubs.all()) {
+    const r = await pushTo(row.endpoint);
+    if (r.ok) out.sent += 1;
+    else if (r.gone) out.gone += 1;
+    else out.failed += 1;
+  }
+  return out;
+}
+
 // ---------- static ----------
 
 const MIME = {
@@ -843,6 +1035,55 @@ const server = http.createServer(async (req, res) => {
         }
       }
       return json(res, 200, suggestionsFor(child));
+    }
+
+    /* Powiadomienia push. Osobne endpointy obok /api/sync, ta sama
+       autoryzacja ciasteczkiem - subskrypcja to adres urzadzenia, nie wpis
+       w dzienniczku, wiec nie ma czego dokladac do synchronizacji.
+
+       GET  /api/push/key         -> { key }   klucz publiczny VAPID
+       POST /api/push/subscribe   { endpoint, keys: { p256dh, auth } }
+       POST /api/push/unsubscribe { endpoint }
+       POST /api/push/test        -> { sent, failed, gone } */
+
+    // Klient NIE moze miec klucza na sztywno: na produkcji powstanie inny
+    // niz lokalnie, a subskrypcja zrobiona na zly klucz nigdy nie zadzwoni.
+    if (urlPath === '/api/push/key' && req.method === 'GET') {
+      return json(res, 200, { key: vapid.publicKey });
+    }
+
+    if (urlPath === '/api/push/subscribe' && req.method === 'POST') {
+      let body;
+      try { body = JSON.parse(await readBody(req, 16 * 1024)); }
+      catch { return json(res, 400, { error: 'bad json' }); }
+      const bad = validateSubscription(body);
+      if (bad) return json(res, 400, { error: 'odrzucona subskrypcja: ' + bad });
+      const keys = body.keys || {};
+      try {
+        insertSub.run(body.endpoint, String(keys.p256dh || ''), String(keys.auth || ''), Date.now());
+      } catch (err) {
+        console.error('push: zapis subskrypcji nieudany', err);
+        return json(res, 500, { error: 'zapis nieudany' });
+      }
+      return json(res, 200, { ok: true });
+    }
+
+    if (urlPath === '/api/push/unsubscribe' && req.method === 'POST') {
+      let body;
+      try { body = JSON.parse(await readBody(req, 16 * 1024)); }
+      catch { return json(res, 400, { error: 'bad json' }); }
+      if (typeof body.endpoint !== 'string' || !body.endpoint) {
+        return json(res, 400, { error: 'zly endpoint' });
+      }
+      deleteSub.run(body.endpoint);
+      return json(res, 200, { ok: true });
+    }
+
+    // Jedyny sposob, zeby sprawdzic caly tor: przegladarka -> baza ->
+    // usluga push -> service worker. Leci do WSZYSTKICH subskrypcji.
+    if (urlPath === '/api/push/test' && req.method === 'POST') {
+      const out = await pushToAll();
+      return json(res, 200, out);
     }
 
     return json(res, 404, { error: 'not found' });

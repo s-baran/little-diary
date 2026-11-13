@@ -111,6 +111,33 @@ Jedno wspólne hasło z `.env`, wymieniane na podpisane HMAC-iem cookie ważne 4
 
 Endpoint logowania ma limit 10 nieudanych prób na IP w 10 minut — to on, a nie długość hasła, realnie chroni przed zgadywaniem.
 
+### Powiadomienia push
+
+Na razie jest sam **fundament**: serwer umie obudzić przeglądarkę, a service worker pokazuje z tego powiadomienie. Przypomnień o dawkach, harmonogramu ani ustawiania godzin tu nie ma — to osobny etap.
+
+**VAPID bez biblioteki.** Apka ma zero zależności npm, a VAPID to w całości JWT podpisany ES256 na krzywej P-256, czyli `node:crypto` i dwie linijki base64url — `web-push` nie wniósłby tu nic poza zależnością. Do każdego żądania idzie nagłówek `Authorization: vapid t=<JWT>, k=<klucz publiczny>`; `aud` to origin endpointu subskrypcji, `exp` jest 12 h do przodu (limit specyfikacji to 24 h), a `sub` to **adres apki `https://example.com/sen/`, a nie e-mail** — usługa push dostaje ten nagłówek przy każdym powiadomieniu i adres rodzica nie ma czego tam szukać.
+
+Jedna pułapka warta zapamiętania: `crypto.sign` dla ECDSA domyślnie zwraca podpis w **DER** (~71 bajtów), a JWS wymaga postaci surowej `r||s` (64 bajty). Bez `dsaEncoding: 'ieee-p1363'` podpis jest matematycznie poprawny, ale FCM odrzuca go z `403 invalid JWT provided` — i nie widać tego nigdzie poza logiem serwera.
+
+**Gdzie mieszka klucz prywatny.** Jeśli są zmienne `VAPID_PUBLIC_KEY` / `VAPID_PRIVATE_KEY`, serwer bierze je. Jeśli nie — generuje parę **raz** i zapisuje w tabeli `push_keys` w bazie, czyli w wolumenie `data/`, poza repozytorium. Para musi przeżyć restart kontenera, bo przeglądarka wiąże subskrypcję z kluczem publicznym z chwili zapisu: inny klucz po restarcie = wszystkie telefony przestają odbierać. Zapis w bazie wybrano zamiast wymuszania `.env`, bo na serwerze nie ma gita ani wygodnej edycji konfiguracji, a ręczne wklejenie kluczy przy pierwszym wdrożeniu to dokładnie ten krok, o którym się zapomina. Klucz prywatny nie wychodzi żadnym endpointem i nie ma go w `public/`; klucz **publiczny** klient pobiera z `GET /api/push/key` — na sztywno zaszyty być nie może, bo produkcja ma inny niż środowisko lokalne.
+
+**Push bez treści — świadomie.** Powiadomienie z treścią trzeba zaszyfrować aes128gcm (ECDH z kluczem `p256dh` urządzenia plus HKDF z `auth`): ~150 linii drobiazgowej kryptografii, w której błąd nie wywala się głośno, tylko po cichu zamienia powiadomienia w nic. Wysyłamy więc sam sygnał, a service worker dopyta serwer o szczegóły zwykłym `fetch` do `/api`, już po zalogowanej sesji. Klucze `p256dh` i `auth` mimo to zapisujemy — bez nich dołożenie treści w przyszłości znaczyłoby ponowną subskrypcję na każdym urządzeniu.
+
+**Subskrypcja jest per urządzenie i per przeglądarka**, nie per konto. Przeglądarka wiąże ją z instalacją service workera, więc włączenie powiadomień na telefonie nie włącza ich na laptopie — i odwrotnie. Dlatego stanem przełącznika w Ustawieniach jest to, co zwróci `pushManager.getSubscription()`, a nie nic z `sen.ui` ani z synchronizacji; serwer trzyma w `push_subs` listę adresów urządzeń, bez klucza osoby. Zgody pytamy wyłącznie z kliknięcia w przełącznik: bez gestu użytkownika przeglądarki odrzucają `requestPermission()`, a raz odmówionej zgody nie da się już poprosić z kodu — wtedy apka mówi wprost, że trzeba ją odblokować w ustawieniach przeglądarki.
+
+Odpowiedź `404` lub `410` z usługi push znaczy martwą subskrypcję (apka odinstalowana, zgoda odwołana) — wiersz jest wtedy kasowany z bazy. Każdy inny błąd tylko ląduje w logu: chwilowa awaria FCM nie może kasować działających subskrypcji.
+
+Dwie nowe tabele, obie zakładane przez `CREATE TABLE IF NOT EXISTS` — istniejących nie ruszamy:
+
+```
+push_keys(id TEXT PK, public_key TEXT, private_key TEXT, created INTEGER)
+push_subs(endpoint TEXT PK, p256dh TEXT, auth TEXT, created INTEGER)
+```
+
+Adres endpointu jest unikalny per urządzenie i przeglądarka, więc jest kluczem głównym: ponowny zapis tej samej subskrypcji aktualizuje wiersz zamiast robić duplikat.
+
+Endpointy (autoryzacja ciasteczkiem, tak jak reszta `/api`): `GET /api/push/key`, `POST /api/push/subscribe`, `POST /api/push/unsubscribe`, `POST /api/push/test`.
+
 ## Uruchomienie lokalnie
 
 ```bash
