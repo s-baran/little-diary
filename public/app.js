@@ -3811,7 +3811,14 @@ $('tabToggles').addEventListener('change', (ev) => {
 $('loginBtn').addEventListener('click', doLogin);
 $('password').addEventListener('keydown', (ev) => { if (ev.key === 'Enter') doLogin(); });
 
-document.addEventListener('visibilitychange', () => { if (!document.hidden) sync(); });
+/* Powrót z tła: najpierw dociągamy to, co zapisał drugi telefon, a potem
+   nadrabiamy zegary i widok — w tle stoją (patrz pętla sekundowa niżej),
+   więc bez tego przez chwilę widać nieaktualną godzinę. */
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) return;
+  sync();
+  catchUpClocks();
+});
 window.addEventListener('online', sync);
 
 // ---------- powiadomienia push ----------
@@ -4019,14 +4026,19 @@ openMedFromLink();
    minuty — reszta interfejsu i tak operuje na minutach. */
 let lastRenderedMinute = Math.floor(Date.now() / MIN);
 
-setInterval(() => {
+/* W tle nie ma czego odświeżać: nikt tego nie widzi, a pełne przerysowanie
+   list kosztuje baterię na telefonie. Synchronizacja niżej jest wstrzymana
+   z tego samego powodu. Zaległości nadrabia `catchUpClocks` przy powrocie. */
+function catchUpClocks() {
   tickClocks();
   const minute = Math.floor(Date.now() / MIN);
   if (minute !== lastRenderedMinute) {
     lastRenderedMinute = minute;
     render();
   }
-}, 1000);
+}
+
+setInterval(() => { if (!document.hidden) catchUpClocks(); }, 1000);
 setInterval(() => { if (!document.hidden) sync(); }, 15000);
 
 if ('serviceWorker' in navigator) {
