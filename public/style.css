@@ -251,18 +251,58 @@ main {
 }
 
 /* Musi przebić `.sheet-box input { width: 100% }` — inaczej checkbox
-   rozciąga się na całą szerokość wiersza. */
+   rozciąga się na całą szerokość wiersza.
+
+   Checkbox rysujemy sami (`appearance: none`), bo systemowy wyglądał tu
+   obco: przeglądarka dawała mu własny, kanciasty pierścień fokusa, który
+   po kliknięciu wyglądał jak nagle wyprostowany róg. Ptaszek to obrócone
+   obramowanie — zero plików i zero zależności. */
 .sheet-box .switch-row input {
   flex: 0 0 auto;
-  width: 22px;
-  min-width: 22px;
-  height: 22px;
+  appearance: none;
+  -webkit-appearance: none;
+  width: 20px;
+  min-width: 20px;
+  height: 20px;
   margin: 0;
   padding: 0;
-  border: none;
-  border-radius: 0;
-  background: none;
-  accent-color: var(--sleep);
+  border: 1.5px solid var(--line);
+  border-radius: 6px;
+  background: var(--bg);
+  cursor: pointer;
+  transition: background .15s, border-color .15s;
+}
+
+.sheet-box .switch-row input:checked {
+  background: var(--sleep);
+  border-color: var(--sleep);
+}
+
+.sheet-box .switch-row input:checked::after {
+  content: '';
+  display: block;
+  width: 4px;
+  height: 9px;
+  margin: 1px auto 0;
+  border: solid var(--bg);
+  border-width: 0 2px 2px 0;
+  transform: rotate(45deg);
+}
+
+.sheet-box .switch-row input:disabled {
+  opacity: .45;
+  cursor: default;
+}
+
+/* Własny pierścień fokusa zamiast systemowego: na zewnątrz pudełka,
+   żeby nie ścinał jego zaokrąglenia. Przebija regułę ogólną dla pól. */
+.sheet-box .switch-row input:focus-visible {
+  outline: 2px solid var(--sleep);
+  outline-offset: 2px;
+}
+
+.sheet-box .switch-row input:focus:not(:focus-visible) {
+  outline: none;
 }
 
 .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--muted); transition: background .3s; }
