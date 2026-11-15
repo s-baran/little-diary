@@ -1233,10 +1233,15 @@ function renderMedTiles(now) {
     b.dataset.medName = t.name;
     b.dataset.medKey = t.key;
 
-    const bar = document.createElement('span');
-    bar.className = 'med-bar';
-    // „Inne…” to kafelek zbiorczy, wiec zostaje neutralny.
-    if (t.role !== 'other') bar.style.background = medColorOfKey(t.key);
+    /* „Inne…” to kafelek zbiorczy, nie lek — paska koloru nie dostaje
+       wcale. Szary pasek czytal sie jak kolor preparatu o tej nazwie
+       (forme kafelka odmienia CSS, patrz `button[data-kind="other"]`). */
+    let bar = null;
+    if (t.role !== 'other') {
+      bar = document.createElement('span');
+      bar.className = 'med-bar';
+      bar.style.background = medColorOfKey(t.key);
+    }
 
     const nameEl = document.createElement('span');
     nameEl.className = 'med-name';
@@ -1247,7 +1252,8 @@ function renderMedTiles(now) {
     const m = t.role === 'other' ? lastMedOutsideTiles(tiledKeys) : lastMedOfKey(t.key);
     lastEl.textContent = m ? fmtAgo(m.given, now) : 'nie podawano';
 
-    b.append(bar, nameEl, lastEl);
+    if (bar) b.append(bar);
+    b.append(nameEl, lastEl);
     box.append(b);
   }
 }
@@ -2714,9 +2720,11 @@ function renderMedInfo() {
     edit.textContent = 'Edytuj notatkę';
     body.append(box, edit);
   } else {
+    /* „Dodaj coś, czego jeszcze nie ma” — ta sama forma co „+ Dodaj wpis
+       ręcznie” na karcie Sen, czyli `.ghost` na pełną szerokość. */
     const add = document.createElement('button');
     add.type = 'button';
-    add.className = 'link-btn';
+    add.className = 'ghost';
     add.id = 'medNoteEdit';
     add.textContent = '+ Dodaj notatkę';
     body.append(add);
@@ -2775,7 +2783,7 @@ function renderMedInfo() {
 
   const dodaj = document.createElement('button');
   dodaj.type = 'button';
-  dodaj.className = 'link-btn';
+  dodaj.className = 'ghost';
   dodaj.id = 'medRemAdd';
   dodaj.textContent = przyp ? '+ Dodaj godzinę' : '+ Ustaw godzinę';
   body.append(dodaj);
@@ -3230,14 +3238,41 @@ document.addEventListener('focusin', (ev) => {
 
 // ---------- znikający dymek ----------
 
-const TOAST_UNDO_MS = 5000;   // tyle trwa okno na „Cofnij”
+/* Moment, w ktorym czlowiek orientuje sie, ze tapnal nie ten kafelek, to
+   zwykle szosta–dziesiata sekunda: wzrok wraca na liste i widzi zla nazwe.
+   Pieciosekundowe okno gaslo dokladnie wtedy, gdy bylo potrzebne. */
+const TOAST_UNDO_MS = 10000;  // tyle trwa okno na „Cofnij”
 const TOAST_INFO_MS = 3000;   // zwykłe powiadomienie bez akcji
 
 let toastTimer = null;
+/* Odliczanie staje, gdy karta idzie w tło — telefon odłożony ekranem w dół
+   zjadał całe okno na cofnięcie. Trzymamy pasek i moment zniknięcia; reszta
+   jest w `visibilitychange`. */
+let toastBar = null;
+let toastDue = 0;
+let toastLeft = 0;
+
+function pauseToast() {
+  if (!toastDue) return;
+  clearTimeout(toastTimer);
+  toastLeft = Math.max(0, toastDue - Date.now());
+  if (toastBar) toastBar.style.animationPlayState = 'paused';
+}
+
+function resumeToast() {
+  if (!toastDue || !toastLeft) return;
+  toastDue = Date.now() + toastLeft;
+  toastTimer = setTimeout(hideToast, toastLeft);
+  toastLeft = 0;
+  if (toastBar) toastBar.style.animationPlayState = '';
+}
 
 function hideToast() {
   const el = $('toast');
   clearTimeout(toastTimer);
+  toastBar = null;
+  toastDue = 0;
+  toastLeft = 0;
   el.classList.remove('show');
   setTimeout(() => el.classList.add('hidden'), 250);
 }
@@ -3272,6 +3307,9 @@ function showToast(text, undoFn) {
   bar.className = 'toast-bar';
   bar.style.animationDuration = ms + 'ms';
   el.append(bar);
+  toastBar = bar;
+  toastDue = Date.now() + ms;
+  toastLeft = 0;
 
   // Tylko dymek z przyciskiem ma łapać dotyk — informacyjny nie może
   // przechwytywać kliknięć w to, co jest pod nim.
@@ -3540,7 +3578,9 @@ const UI_KEY = 'sen.ui';
 const TAB_LABELS = {
   today: 'Sen',
   meds: 'Leki',
-  sick: 'Przebieg Choroby',
+  // Krotko, zeby przy 320 px etykieta nie lamala sie na dwie linie —
+  // naglowek widoku i tak brzmi „Przebieg choroby”.
+  sick: 'Choroba',
 };
 
 /* Ukryte karty sa per osoba, bo „Przebieg Choroby” ma sens glownie dla
@@ -3683,7 +3723,12 @@ function hiddenMedNames() {
 function activateTab(view) {
   closeRow(false);
   for (const b of document.querySelectorAll('.tabs button')) {
-    b.classList.toggle('active', b.dataset.view === view);
+    const on = b.dataset.view === view;
+    b.classList.toggle('active', on);
+    // Stan nie moze siedziec wylacznie w klasie CSS — czytnik ekranu widzi
+    // tylko to. `aria-current` jest dokladnie na jednym przycisku.
+    if (on) b.setAttribute('aria-current', 'page');
+    else b.removeAttribute('aria-current');
   }
   for (const v of VIEWS) $('view-' + v).classList.toggle('hidden', v !== view);
 }
@@ -4034,7 +4079,8 @@ $('password').addEventListener('keydown', (ev) => { if (ev.key === 'Enter') doLo
    nadrabiamy zegary i widok — w tle stoją (patrz pętla sekundowa niżej),
    więc bez tego przez chwilę widać nieaktualną godzinę. */
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden) return;
+  if (document.hidden) { pauseToast(); return; }
+  resumeToast();
   sync();
   catchUpClocks();
 });

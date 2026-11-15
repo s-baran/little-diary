@@ -15,6 +15,10 @@
   --med-a: #c99bd8;
   --med-b: #7fc4b8;
   --radius: 16px;
+  /* Apka ma wyłącznie ciemny motyw, więc mówimy to przeglądarce raz dla
+     całej strony: natywny checkbox, obramowanie fokusa oraz kalendarz
+     i zegar pól `datetime-local` przestają otwierać się w jasnej wersji. */
+  color-scheme: dark;
 }
 
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
@@ -42,6 +46,13 @@ button {
   background: none;
   cursor: pointer;
 }
+
+/* Pola dziedziczą krój po stronie — bez tego `datetime-local` i `time`
+   rysują się monospace'em obok etykiet pisanych systemowym sans-serifem. */
+input, select, textarea { font-family: inherit; }
+
+/* Zaznaczenie w barwie apki, nie w domyślnym błękicie przeglądarki. */
+::selection { background: rgba(122, 162, 247, .35); color: var(--text); }
 
 /* ---------- logowanie ---------- */
 
@@ -294,10 +305,14 @@ main {
 
 .hero-timer { display: block; }
 
+/* Podpis odświeżany co minutę. Bez cyfr tabelarycznych każda zmiana minuty
+   przesuwała całą wyśrodkowaną linię w poziomie — ruch w ciemnym pokoju
+   przyciąga wzrok mocniej niż jasność. */
 .hero-since {
   display: inline-block;
   margin: 0;
   font-size: 15px;
+  font-variant-numeric: tabular-nums;
   color: var(--muted);
 }
 
@@ -433,7 +448,7 @@ body.sleeping .toggle { background: var(--awake); }
   text-align: left;
   background: var(--bg-card);
   border: 1px solid var(--line);
-  border-radius: 16px;
+  border-radius: var(--radius);
   transition: transform .08s, background .15s;
   position: relative;
   overflow: hidden;
@@ -481,7 +496,6 @@ body.sleeping .toggle { background: var(--awake); }
 
 /* Dluga nazwa („Inhalacja solą”) ma sie zawinac, a nie rozepchnac kolumny. */
 .med-name { font-size: 16px; font-weight: 600; overflow-wrap: anywhere; }
-.med-last { font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
 
 .day-sep {
   display: block !important;
@@ -528,6 +542,27 @@ body.sleeping .toggle { background: var(--awake); }
   font-variant-numeric: tabular-nums;
 }
 
+/* Kafelek „Inne…” jako jedyny niczego nie zapisuje — otwiera formularz.
+   Z pełną formą kafelka leku (pasek koloru, nazwa 16/600) czytał się jak
+   preparat o nazwie „Inne…”, któremu zapisano ostatnie podanie. Dostaje
+   więc formę `.ghost`, a pasek koloru nie jest już dokładany w app.js.
+   Podpis czasu ZOSTAJE: niesie ostatni lek spoza kafelków. Pozycja
+   i rozmiar w siatce bez zmian, razem z regułą na pełny rząd. */
+.meds-buttons button[data-kind="other"],
+.symptom-grid button[data-kind="other"] {
+  background: none;
+  border-style: dashed;
+}
+
+.meds-buttons button[data-kind="other"] .med-name,
+.symptom-grid button[data-kind="other"] .symptom-name {
+  font-weight: 500;
+  color: var(--muted);
+}
+
+.meds-buttons button[data-kind="other"]:active,
+.symptom-grid button[data-kind="other"]:active { background: var(--bg-soft); }
+
 /* Ikony osi czasu. Kolor dziedziczy sie przez `currentColor`: lekom
    ustawia go JS (kolor konkretnego preparatu), objawom te klasy. */
 .tl-icon {
@@ -559,7 +594,7 @@ body.sleeping .toggle { background: var(--awake); }
   padding: 4px 10px 10px;
   margin-top: 18px;
   background: var(--bg-soft);
-  border-radius: 16px;
+  border-radius: var(--radius);
 }
 
 .chart-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
@@ -589,8 +624,8 @@ body.sleeping .toggle { background: var(--awake); }
 /* Domyślnie neutralny — to przełączniki widoku, nie akcje główne. */
 .link-btn {
   flex: 0 0 auto;
-  padding: 4px 10px;
-  font-size: 13px;
+  padding: 9px 14px;
+  font-size: 14px;
   font-weight: 600;
   color: var(--muted);
   border: 1px solid var(--line);
@@ -746,8 +781,9 @@ body.sleeping .toggle { background: var(--awake); }
   border-radius: 12px;
 }
 
-/* Przycisk pod notatką (albo sam, gdy notatki nie ma) — `.link-btn` jest
-   wyrównany do tekstu, więc dostaje tylko odstęp. */
+/* Przycisk pod notatką (`.link-btn`, „Edytuj notatkę”) albo sam, gdy notatki
+   nie ma (`.ghost` na pełną szerokość, „+ Dodaj notatkę”) — w obu formach
+   potrzebuje tylko odstępu od tego, co nad nim. */
 #medNoteEdit { margin-top: 8px; }
 
 /* Panel notatki otwiera się NAD panelem leku, który jest pełnoekranowy —
@@ -764,16 +800,12 @@ body.sleeping .toggle { background: var(--awake); }
    jasne, że nic nie zadzwoni. */
 .chips.rem-times.off { opacity: .5; }
 
-/* `.link-btn` jest wyrównany do tekstu, więc potrzebuje tylko odstępu —
-   tak samo jak przycisk notatki wyżej. */
+/* `.ghost` na pełną szerokość — tak samo jak przycisk notatki wyżej
+   i „+ Dodaj wpis ręcznie” na karcie Sen. Zostaje sam odstęp. */
 #medRemAdd { margin-top: 10px; }
 
 /* Panel godziny otwiera się nad pełnoekranowym panelem leku. */
 #medRemSheet { z-index: 50; }
-
-/* Pole czasu dziedziczy wygląd pozostałych pól w arkuszach; sam widget
-   zegara przeglądarki zostaje jej własny. */
-#medRemTime { color-scheme: dark; }
 
 .sheet-box textarea {
   display: block;
@@ -948,7 +980,12 @@ body.sleeping .toggle { background: var(--awake); }
 .day-head {
   display: flex;
   width: 100%;
-  padding: 0;
+  /* Próg 44 px z WCAG: to jedyna droga do pojedynczych wpisów snu
+     z przeszłości. Ujemny margines z góry wpuszcza cel dotyku w padding
+     karty, więc sama nazwa dnia zostaje tam, gdzie była. */
+  min-height: 44px;
+  padding: 11px 0;
+  margin-top: -11px;
   gap: 10px;
   justify-content: space-between;
   align-items: baseline;
@@ -957,7 +994,7 @@ body.sleeping .toggle { background: var(--awake); }
 .day-name { font-size: 15px; font-weight: 600; }
 .day-total { margin-left: auto; font-size: 15px; font-variant-numeric: tabular-nums; color: var(--sleep); }
 .day-caret { width: 10px; font-size: 11px; color: var(--muted); text-align: center; }
-.day-sub { margin-top: 2px; font-size: 13px; color: var(--muted); }
+.day-sub { margin-top: 2px; font-size: 13px; font-variant-numeric: tabular-nums; color: var(--muted); }
 
 /* Wpisy rozwinietego dnia siedza w karcie dnia, wiec maja jasniejsze tlo —
    dwie identyczne karty jedna w drugiej nie czytaja sie jako hierarchia. */
@@ -1004,6 +1041,7 @@ body.sleeping .toggle { background: var(--awake); }
    na wąskim telefonie, więc pozwalamy im się zawinąć — wszystkie karty
    trzymają wspólną wysokość przez align-items: stretch wyżej. */
 .tabs button {
+  position: relative;
   flex: 1 1 0;
   min-width: 0;
   display: flex;
@@ -1018,7 +1056,24 @@ body.sleeping .toggle { background: var(--awake); }
   overflow-wrap: break-word;
 }
 
-.tabs button.active { color: var(--sleep); }
+/* Kontrast #7aa2f7 do #8b97ab to 1,17:1 — przy ściągniętej jasności ekranu
+   w nocy sam kolor nie odróżnia aktywnej karty. Drugim sygnałem jest pasek
+   nad etykietą, bo to kształt: widać go nawet wtedy, gdy barwy się zlewają,
+   a leży absolutnie, więc nie rusza układu paska. Grubsza etykieta jest
+   tylko dodatkiem — przy 12,5 px sama grubość to zbyt słaba różnica. */
+.tabs button.active { color: var(--sleep); font-weight: 600; }
+
+.tabs button.active::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 50%;
+  width: 26px;
+  height: 2px;
+  margin-left: -13px;
+  border-radius: 1px;
+  background: var(--sleep);
+}
 
 /* ---------- panel edycji ---------- */
 
@@ -1069,6 +1124,16 @@ body.sleeping .toggle { background: var(--awake); }
   background: var(--bg-card);
   border: 1px solid var(--line);
   border-radius: 12px;
+}
+
+/* Jedno obramowanie fokusa dla wszystkich pól w panelach — dokładnie takie
+   samo jak na ekranie logowania. Domyślny bursztyn przeglądarki nie należał
+   do palety i w nocy był najjaśniejszym punktem panelu. */
+.sheet-box input:focus,
+.sheet-box select:focus,
+.sheet-box textarea:focus {
+  outline: 2px solid var(--sleep);
+  outline-offset: -1px;
 }
 
 /* Duże pole godziny — trafialne kciukiem po ciemku. */
