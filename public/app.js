@@ -1558,6 +1558,17 @@ const liczPomiary = (n) => n + ' ' + odmiana(n, 'pomiar', 'pomiary', 'pomiarów'
    a nie „jeden dzień”; przy lekach to różnica, która ma znaczenie. */
 const fmtDaysElapsed = (ms) => odmianaDni(Math.max(1, Math.round(ms / DAY)));
 
+/* Uplyw kuracji: „3 dni 14 godz.”, a nie „86h 15m” jak `fmtDur`. Godziny
+   zostaja, bo to wlasnie one pokazuja, ze kuracja zaczeta wieczorem ma
+   za soba mniej, niz sugeruje numer dnia kalendarzowego. */
+function fmtSpanDni(ms) {
+  if (ms < 0) ms = 0;
+  const dni = Math.floor(ms / DAY);
+  if (!dni) return fmtDur(ms);
+  const godz = Math.floor((ms % DAY) / HOUR);
+  return godz ? odmianaDni(dni) + ' ' + godz + ' godz.' : odmianaDni(dni);
+}
+
 function fmtAgo(ts, now) {
   const ms = Math.max(0, now - ts);
   if (ms <= AGO_HOURS_CAP) return fmtDur(ms) + ' temu';
@@ -2480,20 +2491,24 @@ function renderMedInfo() {
   const sub = document.createElement('div');
   sub.className = 'doc-sub';
 
-  const dzien = new Date(info.from);
-  // Szyk „od 5 listopada (środa)” — jak w podsumowaniu dla lekarza.
-  const dataOd = dzien.toLocaleDateString('pl-PL', { day: 'numeric', month: 'long' });
-  const dniaTyg = dzien.toLocaleDateString('pl-PL', { weekday: 'long' });
+  const pierwsza = info.course[0].given;
+  const dataDnia = (ts) => new Date(ts).toLocaleDateString('pl-PL', { day: 'numeric', month: 'long' });
 
+  /* Numer dnia jest kalendarzowy — tak samo jak „dzień choroby” w
+     podsumowaniu dla lekarza i tak samo, jak mówi się lekarzowi. Ale sam
+     numer kłamie przy kuracji zaczętej wieczorem: czwarty dzień to wtedy
+     trzy doby i jeden wieczór. Dlatego w podpisie jest godzina pierwszej
+     dawki i rzeczywisty upływ — liczba zostaje, a nic nie udaje. */
   if (info.ongoing) {
     h.textContent = info.dni + '. dzień kuracji';
-    sub.textContent = 'od ' + dataOd + ' (' + dniaTyg + ')';
+    sub.textContent = 'od ' + dataDnia(pierwsza) + ', ' + fmtTime(pierwsza) +
+      ' · ' + fmtSpanDni(Date.now() - pierwsza);
   } else {
     h.textContent = 'Ostatnia kuracja: ' + odmianaDni(info.dni);
     sub.textContent = info.dni === 1
-      ? dataOd + ' (' + dniaTyg + ')'
-      : 'od ' + dataOd + ' do ' +
-        new Date(info.last.given).toLocaleDateString('pl-PL', { day: 'numeric', month: 'long' });
+      ? dataDnia(pierwsza) + ', ' + fmtTime(pierwsza)
+      : 'od ' + dataDnia(pierwsza) + ', ' + fmtTime(pierwsza) +
+        ' do ' + dataDnia(info.last.given) + ', ' + fmtTime(info.last.given);
   }
   head.append(h, sub);
   body.append(head);
