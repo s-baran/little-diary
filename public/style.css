@@ -625,6 +625,15 @@ body.sleeping .toggle { background: var(--awake); }
   max-height: 100%;
   overflow: hidden;
   border-radius: 0;
+}
+
+/* Dwie klasy, nie jedna: `.sheet-box` nizej w pliku ustawia skrotowe
+   `padding`, ktore przy rownej specyficznosci kasowalo tu `padding-top`
+   razem z zapasem na wciecie. Panel pelnoekranowy siega fizycznej gory
+   ekranu, wiec bez tego „Zamknij” ladowalo pod notchem albo Dynamic
+   Island. `env(safe-area-inset-top)` to zero tam, gdzie wciecia nie ma,
+   wiec nie trzeba rozpoznawac modelu telefonu. */
+.sheet-box.doc-box {
   padding-top: calc(14px + env(safe-area-inset-top));
 }
 
@@ -637,6 +646,9 @@ body.sleeping .toggle { background: var(--awake); }
   flex: 1;
   min-height: 0;
   overflow-y: auto;
+  /* Bez tego przewijanie przelewa sie na strone pod panelem — zwykle
+     panele maja to na `.sheet-box`, ale tutaj przewija sie srodek. */
+  overscroll-behavior: contain;
   margin: 16px 0 4px;
   padding-right: 10px;
   -webkit-overflow-scrolling: touch;
