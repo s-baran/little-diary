@@ -10,6 +10,12 @@
   --muted: #8b97ab;
   --sleep: #7aa2f7;
   --awake: #f0b072;
+  /* Przyciemnione warianty WYLACZNIE pod duze wypelnienia. Glowny przycisk
+     to najwiekszy jasny obszar w apce i w ciemnym pokoju swieci jak latarka.
+     Akcenty tekstowe i male przyciski zostaja jasne — tam chodzi o
+     czytelnosc, a pola sa na tyle male, ze nie rozswietlaja pokoju. */
+  --sleep-fill: #5b7fc7;
+  --awake-fill: #c4874f;
   --danger: #e06c75;
   --ok: #79c0a0;
   --med-a: #c99bd8;
@@ -377,13 +383,13 @@ body.awake #view-today .hero-timer { color: var(--awake); }
   font-size: 21px;
   font-weight: 600;
   color: #0d1117;
-  background: var(--sleep);
+  background: var(--sleep-fill);
   border-radius: 20px;
   transition: transform .08s, filter .15s;
 }
 
 .toggle:active { transform: scale(.985); filter: brightness(.92); }
-body.sleeping .toggle { background: var(--awake); }
+body.sleeping .toggle { background: var(--awake-fill); }
 
 /* ---------- korekta czasu ---------- */
 
