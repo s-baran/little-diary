@@ -316,9 +316,19 @@ function nudge(minutes) {
   }
 }
 
+const TYPE_NAMES = { nap: 'Drzemka', night: 'Sen nocny' };
+
+/* Gdy nic nie trwa, przełącznik celuje w OSTATNI ZAKOŃCZONY wpis, czyli
+   edytuje przeszłość i rusza sumy dobowe. Dlatego idzie przez `act()`
+   jak każda inna mutacja (dymek z „Cofnij”), a etykieta mówi, którego
+   wpisu dotyczy — samo „Zmieniono typ” nie dawało żadnej szansy
+   zauważyć, że zmieniła się wczorajsza drzemka. Podpis nad przełącznikiem
+   (`typeSwitchLabel`) zapowiada to samo jeszcze przed tapnięciem. */
 function setType(type) {
   const target = currentSleep() || lastFinished();
-  if (target && target.type !== type) commit({ ...target, type });
+  if (!target || target.type === type) return;
+  const name = TYPE_NAMES[type] || type;
+  act('sleep', 'Wpis ' + fmtTime(target.start) + ' → ' + name, { ...target, type });
 }
 
 // ---------- leki ----------
@@ -452,20 +462,33 @@ function medTiles() {
    Kolory lekow. Liczba lekow jest nieznana, wiec klasy CSS per lek nie
    maja sensu — kolor idzie inline.
 
-   Paleta to HSL o nasyceniu i jasnosci jak --med-a/--med-b, a odcienie
-   sa celowo poprzestawiane, zeby dwa kolejno przydzielone kolory mocno
-   sie roznily. Odcienie 285 i 169 (bliskie --med-a/--med-b, czyli
-   Paracetamolowi i Ibupromowi) sa na koncu listy, zeby wlasny lek nie
-   udawal presetu; przy ponad ośmiu lekach i tak lepiej miec je w uzyciu
-   niz powtarzac kolor.
+   Paleta to HSL o nasyceniu i jasnosci jak --med-a/--med-b.
+
+   Presety maja odcienie 285 (#c99bd8, Paracetamol) i 169 (#7fc4b8,
+   Ibuprom). Wcześniej te dwa odcienie stały na koncu palety, wiec przy
+   dziewieciu i wiecej wlasnych lekach wlasny lek dostawal kolor presetu
+   (zmierzone: Nasivin Kids = Paracetamol, Primaflor = Ibuprom). Teraz
+   paleta omija oba z zapasem: kazdy odcien jest co najmniej 27 stopni
+   od 285 i od 169, a dwa odcienie palety co najmniej 28 stopni od
+   siebie. Kolejnosc jest poprzestawiana, zeby dwa KOLEJNO przydzielone
+   kolory lezaly po przeciwnych stronach kola.
+
+   Przy zawinieciu palety (wiecej niz dziesiec wlasnych lekow) zmienia sie
+   jasnosc, inaczej jedenasty lek byl identyczny z pierwszym.
 
    Przydzial idzie wedlug kolejnosci PIERWSZEGO podania — historia jest
-   stabilna, wiec lek raz zapisany trzyma swoj kolor na zawsze.
+   stabilna, wiec lek raz zapisany trzyma swoj kolor na zawsze, taki sam
+   na kazdym urzadzeniu. Zero losowosci i zero zaleznosci od zegara.
    ------------------------------------------------------------------ */
-const MED_HUES = [28, 212, 95, 330, 45, 255, 190, 135, 285, 169];
+const MED_HUES = [20, 228, 104, 320, 48, 196, 132, 348, 76, 256];
+const MED_LIGHT = [71, 57, 83];   // kolejne obroty palety
 const MED_PRESET_COLORS = { paracetamol: '#c99bd8', ibuprom: '#7fc4b8' };  // --med-a / --med-b
 
-const medPaletteColor = (i) => 'hsl(' + MED_HUES[i % MED_HUES.length] + ' 42% 71%)';
+const medPaletteColor = (i) => {
+  const hue = MED_HUES[i % MED_HUES.length];
+  const light = MED_LIGHT[Math.floor(i / MED_HUES.length) % MED_LIGHT.length];
+  return 'hsl(' + hue + ' 42% ' + light + '%)';
+};
 
 let medColorCache = null;   // mapa medKey -> kolor, budowana raz na render
 
@@ -897,6 +920,21 @@ function renderToday() {
   $('clockTap').disabled = !cur && !last;
   $('nudge').classList.toggle('hidden', !cur && !last);
   $('typeSwitch').classList.toggle('hidden', !cur && !last);
+
+  /* Gdy sen trwa, przelacznik dotyczy tego, co widac na zegarze wyzej —
+     podpis tylko nazywa rzecz. Gdy nic nie trwa, celuje w ostatni
+     ZAKONCZONY wpis, czyli w przeszlosc, i wtedy podpis musi powiedziec
+     w ktory: bez tego tapniecie „Sen nocny” przed polozeniem dziecka
+     po cichu przerabialo wczorajsza drzemke. */
+  const typeLabel = $('typeSwitchLabel');
+  if (cur) {
+    typeLabel.textContent = 'Typ trwającego snu';
+  } else if (last) {
+    typeLabel.textContent =
+      'Typ ostatniego wpisu (' + fmtTime(last.start) + '–' + fmtTime(last.finish) + ')';
+  } else {
+    typeLabel.textContent = '';
+  }
 
   const activeType = (cur || last || {}).type;
   for (const b of $('typeSwitch').children) {
@@ -1492,6 +1530,125 @@ function renderDays() {
   }
 }
 
+// ---------- panele: wspólna mechanika ----------
+
+/* ------------------------------------------------------------------
+   KAŻDY panel `.sheet` otwiera się i zamyka przez te dwie funkcje, a nie
+   przez własne `classList`. W jednym miejscu siedzi wtedy wszystko, co
+   robi z panelu okno modalne:
+
+   - `role="dialog"` + `aria-modal="true"` na otwartym panelu,
+   - blokada przewijania tła z zapamiętaną i przywróconą pozycją,
+   - stos warstw (panel potrafi stanąć NAD panelem: `medSheet` nad
+     `medInfoSheet`), żeby Escape i „wstecz” zdejmowały wierzchni,
+   - wpis w historii, żeby androidowe „wstecz” zamykało panel, a nie
+     całą apkę.
+
+   Stan edycji (co właściwie edytujemy) zostaje w panelach — stąd mapa
+   `SHEET_CLOSE` na dole pliku: Escape i „wstecz” wołają dokładnie to
+   samo `close*`, co przycisk Anuluj, razem ze sprzątaniem.
+   ------------------------------------------------------------------ */
+const sheetStack = [];        // id otwartych paneli, od najgłębszego
+let sheetScrollY = 0;         // pozycja strony sprzed otwarcia pierwszego panelu
+let sheetHistoryDepth = 0;    // ile NASZYCH wpisów stoi w historii
+let sheetHistorySkip = 0;     // ile popstate pochodzi z naszego `history.go`
+let sheetHistoryTimer = 0;
+
+/* iOS potrafi zignorować `overflow: hidden` na <body> i przewinąć
+   dokument pod panelem — jedyne, co trzyma, to wyjęcie body z
+   przewijania (`position: fixed`). Wtedy TRZEBA odłożyć i oddać
+   `scrollY`, inaczej po zamknięciu panelu użytkownik ląduje na górze
+   listy zamiast tam, gdzie był.
+
+   `--vvh` / `--vvtop` (klawiatura ekranowa) tego nie dotyczy: panel jest
+   `position: fixed` względem viewportu, nie względem body. */
+function lockBackground() {
+  sheetScrollY = window.scrollY || window.pageYOffset || 0;
+  const b = document.body.style;
+  b.position = 'fixed';
+  b.top = -sheetScrollY + 'px';
+  b.left = '0';
+  b.right = '0';
+  b.width = '100%';
+  document.documentElement.style.overflow = 'hidden';
+}
+
+function unlockBackground() {
+  const b = document.body.style;
+  b.position = '';
+  b.top = '';
+  b.left = '';
+  b.right = '';
+  b.width = '';
+  document.documentElement.style.overflow = '';
+  /* Odczyt wymusza przeliczenie układu: tuż po zdjęciu `position: fixed`
+     dokument bywa jeszcze wysokości ekranu i `scrollTo` nie miałoby
+     dokąd przewinąć. */
+  void document.body.offsetHeight;
+  window.scrollTo(0, sheetScrollY);
+}
+
+/* Historię dociągamy do stanu stosu w `setTimeout(0)`, a nie od razu.
+   `history.go()` jest asynchroniczne, a `pushState` natychmiastowe —
+   przy „zamknij menu i otwórz panel leku” (medMenuOpenInfo) kolejność
+   wyszłaby odwrotna i nowy panel zostałby bez wpisu w historii.
+   Odłożenie o jedno zadanie sprawia, że taka para skraca się do zera. */
+function syncSheetHistory() {
+  if (sheetHistoryTimer) return;
+  sheetHistoryTimer = setTimeout(() => {
+    sheetHistoryTimer = 0;
+    const want = sheetStack.length;
+    if (want > sheetHistoryDepth) {
+      while (sheetHistoryDepth < want) {
+        try { history.pushState({ sen: 'sheet' }, ''); } catch { return; }
+        sheetHistoryDepth++;
+      }
+    } else if (want < sheetHistoryDepth) {
+      const n = sheetHistoryDepth - want;
+      sheetHistoryDepth = want;
+      sheetHistorySkip++;
+      try { history.go(-n); } catch { sheetHistorySkip--; }
+    }
+  }, 0);
+}
+
+function openSheet(id) {
+  const el = $(id);
+  if (!el || sheetStack.includes(id)) return;
+  if (!sheetStack.length) lockBackground();
+  sheetStack.push(id);
+  el.setAttribute('role', 'dialog');
+  el.setAttribute('aria-modal', 'true');
+  el.classList.remove('hidden');
+  syncSheetHistory();
+}
+
+function closeSheet(id) {
+  const el = $(id);
+  const i = sheetStack.indexOf(id);
+  if (i >= 0) sheetStack.splice(i, 1);
+  if (el) {
+    el.classList.add('hidden');
+    el.removeAttribute('role');
+    el.removeAttribute('aria-modal');
+  }
+  if (!sheetStack.length) unlockBackground();
+  syncSheetHistory();
+}
+
+// Panel na wierzchu — to jego zdejmuje Escape i systemowe „wstecz”.
+function topSheet() {
+  return sheetStack.length ? sheetStack[sheetStack.length - 1] : null;
+}
+
+function closeTopSheet() {
+  const id = topSheet();
+  if (!id) return false;
+  const close = SHEET_CLOSE[id];
+  if (close) close(); else closeSheet(id);
+  return true;
+}
+
 // ---------- panel „sama godzina” ----------
 
 // Wpisując samą godzinę nie podajemy dnia, więc trzeba go wywnioskować:
@@ -1605,10 +1762,10 @@ function openClock() {
   $('clockInput').value = String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
   $('clockErr').textContent = '';
   $('clockWhen').textContent = describeClock(value, Date.now());
-  $('clockSheet').classList.remove('hidden');
+  openSheet('clockSheet');
 }
 
-const closeClock = () => $('clockSheet').classList.add('hidden');
+const closeClock = () => closeSheet('clockSheet');
 
 function saveClock() {
   const t = clockTarget();
@@ -1669,11 +1826,11 @@ function openEditor(id, dayStart) {
   const type = e ? e.type : autoType(newStart);
   for (const b of $('editType').children) b.classList.toggle('active', b.dataset.type === type);
 
-  $('editor').classList.remove('hidden');
+  openSheet('editor');
 }
 
 const closeEditor = () => {
-  $('editor').classList.add('hidden');
+  closeSheet('editor');
   editing = null;
 };
 
@@ -1897,7 +2054,7 @@ function openMedSheet(id, prefillName) {
 
   // Chipy renderujemy po odsloniecie panelu, bo renderChips ukrywa je,
   // gdy pole nazwy siedzi w czyms schowanym.
-  $('medSheet').classList.remove('hidden');
+  openSheet('medSheet');
   renderChips('medChips');
   loadSuggestions();
   /* Przy nowym wpisie klawiatura telefonu zaslonilaby liste podpowiedzi,
@@ -1909,7 +2066,7 @@ function openMedSheet(id, prefillName) {
 }
 
 const closeMedSheet = () => {
-  $('medSheet').classList.add('hidden');
+  closeSheet('medSheet');
   editingMed = null;
 };
 
@@ -2136,12 +2293,12 @@ function openMedMenu(key, name) {
   $('medMenuDot').style.background = medColorOfKey(key);
   // Bez ani jednego podania panel leku nie ma czego pokazac.
   $('medMenuInfo').disabled = !medInfo(key);
-  $('medMenuSheet').classList.remove('hidden');
+  openSheet('medMenuSheet');
 }
 
 function closeMedMenu() {
   medMenuKey = null;
-  $('medMenuSheet').classList.add('hidden');
+  closeSheet('medMenuSheet');
 }
 
 function medMenuOpenInfo() {
@@ -2404,10 +2561,10 @@ function renderDoctor() {
 
 function openDoctor() {
   renderDoctor();
-  $('doctorSheet').classList.remove('hidden');
+  openSheet('doctorSheet');
 }
 
-const closeDoctor = () => $('doctorSheet').classList.add('hidden');
+const closeDoctor = () => closeSheet('doctorSheet');
 
 async function copyDoctor() {
   const s = buildSummary();
@@ -2677,13 +2834,17 @@ function openMedInfoSheet(key) {
   if (!key || !medInfo(key)) return;
   medInfoKey = key;
   renderMedInfo();
-  $('medInfoSheet').classList.remove('hidden');
+  /* Przewinięcie treści na górę MUSI być przed odsłonięciem panelu:
+     przy zablokowanym tle (`position: fixed` na body) ustawienie
+     `scrollTop` na widocznym elemencie ciągnie za sobą dokument
+     i po zamknięciu panelu strona lądowała na samej górze. */
   $('medInfoBody').scrollTop = 0;
+  openSheet('medInfoSheet');
 }
 
 function closeMedInfoSheet() {
   medInfoKey = null;
-  $('medInfoSheet').classList.add('hidden');
+  closeSheet('medInfoSheet');
 }
 
 /* ------------------------------------------------------------------
@@ -2738,12 +2899,12 @@ function openMedNoteSheet(key) {
   $('medNoteText').value = cur ? cur.note : '';
   $('medNoteErr').textContent = '';
   $('medNoteDelete').classList.toggle('hidden', !cur);
-  $('medNoteSheet').classList.remove('hidden');
+  openSheet('medNoteSheet');
   setTimeout(() => $('medNoteText').focus(), 50);
 }
 
 const closeMedNoteSheet = () => {
-  $('medNoteSheet').classList.add('hidden');
+  closeSheet('medNoteSheet');
   medNoteKey = null;
 };
 
@@ -2771,11 +2932,11 @@ function openTempSheet() {
   $('tempAt').value = toLocalInput(now);
   tempPrefill = { value: $('tempAt').value, ts: now };
   $('tempErr').textContent = '';
-  $('tempSheet').classList.remove('hidden');
+  openSheet('tempSheet');
   setTimeout(() => $('tempValue').select(), 50);
 }
 
-const closeTempSheet = () => $('tempSheet').classList.add('hidden');
+const closeTempSheet = () => closeSheet('tempSheet');
 
 function stepTemp(delta) {
   const v = parseFloat(String($('tempValue').value).replace(',', '.'));
@@ -2843,12 +3004,12 @@ function openSickSheet(id, kindForNew) {
 
   syncSickFields();
   loadSuggestions();
-  $('sickSheet').classList.remove('hidden');
+  openSheet('sickSheet');
   if (!s && $('sickKind').value === 'other') setTimeout(() => $('sickName').focus(), 50);
 }
 
 const closeSickSheet = () => {
-  $('sickSheet').classList.add('hidden');
+  closeSheet('sickSheet');
   editingSymp = null;
 };
 
@@ -2937,10 +3098,10 @@ function openKidSheet() {
   // otwieramy od razu jej formularz, żeby nie trzeba było szukać.
   const kid = curKid();
   if (kid && !kid.name) openKidForm(kid.id);
-  $('kidSheet').classList.remove('hidden');
+  openSheet('kidSheet');
 }
 
-const closeKidSheet = () => $('kidSheet').classList.add('hidden');
+const closeKidSheet = () => closeSheet('kidSheet');
 
 function openKidForm(id) {
   editingKid = id;
@@ -3322,11 +3483,11 @@ function openMedRemSheet(key) {
     : 'Przypomnienie zadzwoni o tej godzinie codziennie.';
   $('medRemTime').value = '08:00';
   $('medRemErr').textContent = '';
-  $('medRemSheet').classList.remove('hidden');
+  openSheet('medRemSheet');
 }
 
 const closeMedRemSheet = () => {
-  $('medRemSheet').classList.add('hidden');
+  closeSheet('medRemSheet');
   medRemKey = null;
 };
 
@@ -3558,13 +3719,13 @@ function openMenu() {
     box.append(row);
   }
   $('menuErr').textContent = '';
-  $('menuSheet').classList.remove('hidden');
+  openSheet('menuSheet');
   // Stan zgody mogl sie zmienic w ustawieniach przegladarki, poza apka -
   // odczytujemy go przy kazdym otwarciu panelu, a nie raz na start.
   renderPushState();
 }
 
-const closeMenu = () => $('menuSheet').classList.add('hidden');
+const closeMenu = () => closeSheet('menuSheet');
 
 function toggleTab(view, visible) {
   const hidden = curHiddenTabs();
@@ -3782,7 +3943,10 @@ $('kidNameInput').addEventListener('input', () => {
    nagłówku: globalny gest poziomy (przełączanie kart) i zwykłe
    przewijanie strony zostają nietknięte — nagłówek jest wykluczony
    z tamtego nasłuchu, a tu reagujemy wyłącznie na ruch pionowy. */
-const KID_SWIPE_MIN = 24;   // px, od których uznajemy gest
+/* 56 px, a nie 24: 24 px to mniej niz odruchowe szarpniecie przy
+   przewijaniu, a gest zmienia osobe — czyli KAZDY nastepny zapis
+   trafialby do innego dziecka. */
+const KID_SWIPE_MIN = 56;   // px, od których uznajemy gest
 const KID_SWIPE_LOCK = 8;   // px, po których blokujemy przewijanie
 const topbarEl = document.querySelector('.topbar');
 let kidSwipe = null;
@@ -3817,6 +3981,46 @@ $('menuBtn').addEventListener('click', openMenu);
 $('menuClose').addEventListener('click', closeMenu);
 $('menuSheet').addEventListener('click', (ev) => { if (ev.target.id === 'menuSheet') closeMenu(); });
 $('logoutBtn').addEventListener('click', logout);
+
+/* ------------------------------------------------------------------
+   Panele modalne: wyjścia wspólne dla wszystkich.
+
+   Mapa jest tu, a nie przy `openSheet`, bo część `close*` to `const`
+   (nie podnoszą się jak deklaracje funkcji) — w tym miejscu pliku są już
+   wszystkie. Escape i „wstecz” wołają dokładnie to, co przycisk Anuluj,
+   więc stan edycji sprząta się tak samo.
+   ------------------------------------------------------------------ */
+const SHEET_CLOSE = {
+  clockSheet: closeClock,
+  editor: closeEditor,
+  medSheet: closeMedSheet,
+  medInfoSheet: closeMedInfoSheet,
+  medNoteSheet: closeMedNoteSheet,
+  medRemSheet: closeMedRemSheet,
+  medMenuSheet: closeMedMenu,
+  doctorSheet: closeDoctor,
+  tempSheet: closeTempSheet,
+  sickSheet: closeSickSheet,
+  kidSheet: closeKidSheet,
+  menuSheet: closeMenu,
+};
+
+// Escape zdejmuje panel z wierzchu, a nie wszystkie naraz.
+document.addEventListener('keydown', (ev) => {
+  if (ev.key !== 'Escape' || ev.defaultPrevented) return;
+  if (closeTopSheet()) ev.preventDefault();
+});
+
+/* Systemowe „wstecz” na Androidzie: wpis historii już zniknął, więc tu
+   tylko zmniejszamy licznik i zdejmujemy wierzchni panel — bez
+   `history.go`, inaczej wyszlibyśmy z apki. Gdy nic naszego nie stoi
+   w historii, nie ruszamy nawigacji w ogóle. */
+window.addEventListener('popstate', () => {
+  if (sheetHistorySkip > 0) { sheetHistorySkip--; return; }
+  if (!sheetHistoryDepth) return;
+  sheetHistoryDepth--;
+  closeTopSheet();
+});
 
 $('tabToggles').addEventListener('change', (ev) => {
   const cb = ev.target.closest('[data-tab]');

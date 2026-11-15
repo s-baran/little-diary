@@ -384,6 +384,11 @@ body.sleeping .toggle { background: var(--awake); }
   box-shadow: 0 1px 3px rgba(0, 0, 0, .4);
 }
 
+/* Podpis nad przełącznikiem typu — mówi, którego wpisu dotyczy zmiana.
+   Puste <p> (brak wpisów) nie ma zajmować wiersza. */
+.switch-label { margin: 12px 0 0; font-size: 13px; color: var(--muted); }
+.switch-label:empty { display: none; }
+
 /* ---------- statystyki ---------- */
 
 .stats {
@@ -932,7 +937,11 @@ body.sleeping .toggle { background: var(--awake); }
 
 .empty { padding: 18px; text-align: center; font-size: 14px; color: var(--muted); }
 
-.days li { display: block; }
+/* Blok dotyczy TYLKO karty dnia, stąd `>`. Bez tego ta reguła biła także
+   wpisy w rozwiniętym dniu (`.day-entries li`): traciły układ wiersza,
+   `.pill` robił się 4×0 px, a kolor paska to jedyne odróżnienie drzemki
+   od snu nocnego. */
+.days > li { display: block; }
 
 /* Caly naglowek dnia jest celem dotyku, nie sama nazwa — w nocy nikt nie
    trafia palcem w dwa slowa tekstu. Stad <button> na pelna szerokosc. */
