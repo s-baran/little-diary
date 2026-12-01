@@ -6,6 +6,11 @@
   --bg-soft: #161b26;
   --bg-card: #1a2130;
   --line: #263043;
+  /* Siatka wykresu. `--line` rozdziela kafelki, które same mają tło, więc
+     wystarcza jej kontrast ok. 1,3:1. Na wykresie ta sama barwa ginęła —
+     podziałka musi być czytelna. Osobny, jaśniejszy wariant: widoczny,
+     ale dalej dyskretny, bo apka jest używana po nocy. */
+  --grid: #313c52;
   --text: #dfe6f0;
   --muted: #8b97ab;
   --sleep: #7aa2f7;
@@ -660,8 +665,14 @@ body.sleeping .toggle { background: var(--awake-fill); }
 .chart-range { font-size: 11px; color: var(--muted); }
 
 .tempchart { display: block; width: 100%; height: auto; overflow: visible; }
-.tempchart .grid { stroke: var(--line); stroke-width: 1; }
-.tempchart .axis { fill: var(--muted); font-size: 9px; }
+/* viewBox 320 skalowany do ~343 px daje ułamki piksela — siatka bez
+   `crispEdges` rozmywa się na dwa rzędy. Krzywej temperatury to nie
+   dotyczy, tam chcemy wygładzania. */
+.tempchart .grid { stroke: var(--grid); stroke-width: 1; shape-rendering: crispEdges; }
+/* Temperaturę odczytuje się wzdłuż poziomu, więc kreski dób są słabsze
+   od linii stopni — mają dzielić oś czasu, a nie konkurować z podziałką. */
+.tempchart .grid.day { opacity: 0.8; }
+.tempchart .axis { fill: var(--muted); font-size: 11px; }
 .tempchart .templine { fill: none; stroke: var(--danger); stroke-width: 2; stroke-linejoin: round; }
 .tempchart .temppoint { fill: var(--danger); }
 

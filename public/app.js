@@ -1029,8 +1029,107 @@ function sympIcon(kind) {
   return svg;
 }
 
-// Wykres temperatury: proste SVG, bez bibliotek. Oś X to czas, oś Y stopnie.
-// Linie siatki są wyłącznie podziałką — apka niczego nie ocenia.
+/* Dłuższa przerwa niż ta rozcina linię na osobne kawałki. Ciągła kreska
+   przez dobę bez pomiarów sugerowałaby przebieg, którego w danych nie ma.
+   18 godzin przepuszcza typową nocną przerwę (najdłuższa w prawdziwych
+   danych to ok. 15 godz.), a zatrzymuje całą opuszczoną dobę. Przy 12 godz.
+   wykres rozpadał się na cztery kawałki, przy 24 godz. próg nie łapał już
+   niczego poza pełną dobą. */
+const TEMP_GAP_MS = 18 * HOUR;
+
+// Minimalny prześwit między sąsiednimi etykietami osi X (jednostki viewBox).
+const AXIS_LABEL_GAP = 5;
+
+// Kroki osi X dla wykresu mieszczącego się w jednej dobie (bez północy).
+const AXIS_HOUR_STEPS = [15 * MIN, 30 * MIN, HOUR, 2 * HOUR, 3 * HOUR, 6 * HOUR];
+
+const r1 = (v) => Math.round(v * 10) / 10;
+
+/* Interpolacja monotoniczna (Fritsch–Carlson, „monotone cubic”). Rysuje
+   krzywą Béziera, ale NIE jest zwykłym Catmullem-Romem ani prostym
+   wygładzaniem i nie wolno jej do nich „uprościć”.
+
+   Powód jest merytoryczny, nie estetyczny: zwykłe wygładzanie
+   PRZESTRZELIWUJE. Przy ciągu 38,8 → 38,0 → 37,1 w 48 minut Catmull-Rom
+   zrobiłby dołek poniżej 37,1 albo garb powyżej 38,8, czyli narysował
+   temperaturę, której nikt nie zmierzył. Apka zapisuje fakty i niczego
+   nie dopowiada.
+
+   Dlatego styczne są zerowane tam, gdzie nachylenie zmienia znak (lokalne
+   ekstremum wypada dokładnie w zmierzonym punkcie), i ograniczane do
+   3·min(|nachylenie sąsiednie|) — to kwadrat [0,3]×[0,3] wewnątrz obszaru
+   monotoniczności Fritscha–Carlsona. Z tego wynika, że na każdym odcinku
+   krzywa pozostaje między wartościami jego końców. */
+function monotonePath(pts) {
+  const n = pts.length;
+  const d = [];
+  for (let i = 0; i < n - 1; i++) d.push((pts[i + 1].y - pts[i].y) / (pts[i + 1].x - pts[i].x));
+
+  const m = new Array(n);
+  m[0] = d[0];
+  m[n - 1] = d[n - 2];
+  for (let i = 1; i < n - 1; i++) m[i] = d[i - 1] * d[i] <= 0 ? 0 : (d[i - 1] + d[i]) / 2;
+
+  for (let i = 0; i < n; i++) {
+    const sasiednie = [];
+    if (i > 0) sasiednie.push(Math.abs(d[i - 1]));
+    if (i < n - 1) sasiednie.push(Math.abs(d[i]));
+    const limit = 3 * Math.min(...sasiednie);
+    if (Math.abs(m[i]) > limit) m[i] = Math.sign(m[i]) * limit;
+  }
+
+  // Styczne Hermite'a przeliczone na punkty kontrolne sześciennego Béziera.
+  let out = `M${r1(pts[0].x)} ${r1(pts[0].y)}`;
+  for (let i = 0; i < n - 1; i++) {
+    const h = (pts[i + 1].x - pts[i].x) / 3;
+    out += ` C${r1(pts[i].x + h)} ${r1(pts[i].y + m[i] * h)}` +
+      ` ${r1(pts[i + 1].x - h)} ${r1(pts[i + 1].y - m[i + 1] * h)}` +
+      ` ${r1(pts[i + 1].x)} ${r1(pts[i + 1].y)}`;
+  }
+  return out;
+}
+
+/* Rozmieszcza etykiety osi X: mierzy ich rzeczywistą szerokość i jeśli
+   sąsiednie na siebie wchodzą, podpisuje co drugą (co trzecią itd.).
+   Kreski siatki zostają przy każdej dobie — rzadsze są tylko podpisy. */
+function layoutAxisLabels(labels, padL, right) {
+  for (const l of labels) l.w = l.el.getComputedTextLength();
+
+  const ulozPrzy = (krok) => {
+    const widoczne = labels.filter((l, i) => i % krok === 0);
+    for (const l of widoczne) {
+      if (l.anchor === 'start') { l.left = padL; }
+      else if (l.anchor === 'end') { l.left = right - l.w; }
+      else { l.left = l.at - l.w / 2; }
+      // Nic nie wychodzi poza pole wykresu ani nie wjeżdża na stopnie z lewej.
+      l.left = Math.min(Math.max(l.left, padL), right - l.w);
+    }
+    for (let i = 1; i < widoczne.length; i++) {
+      if (widoczne[i].left - (widoczne[i - 1].left + widoczne[i - 1].w) < AXIS_LABEL_GAP) return null;
+    }
+    return widoczne;
+  };
+
+  for (let krok = 1; krok <= labels.length; krok++) {
+    const widoczne = ulozPrzy(krok);
+    if (widoczne) {
+      const zbior = new Set(widoczne);
+      for (const l of labels) {
+        if (zbior.has(l)) {
+          l.el.setAttribute('text-anchor', 'start');
+          l.el.setAttribute('x', r1(l.left));
+        } else {
+          l.el.remove();
+        }
+      }
+      return;
+    }
+  }
+}
+
+/* Wykres temperatury: proste SVG, bez bibliotek. Oś X to czas, oś Y stopnie.
+   Linie siatki są wyłącznie podziałką — apka niczego nie ocenia, nie ma tu
+   progów ani stref. */
 function renderTempChart(readings) {
   const box = $('tempChartBox');
   if (readings.length < 2) {
@@ -1040,6 +1139,7 @@ function renderTempChart(readings) {
   box.classList.remove('hidden');
 
   const W = 320, H = 140, padL = 28, padR = 8, padT = 10, padB = 18;
+  const right = W - padR;
   const temps = readings.map((r) => r.value);
   const loT = Math.floor(Math.min(...temps) * 2) / 2 - 0.3;
   const hiT = Math.ceil(Math.max(...temps) * 2) / 2 + 0.3;
@@ -1054,37 +1154,119 @@ function renderTempChart(readings) {
   const svg = document.createElementNS(ns, 'svg');
   svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
   svg.setAttribute('class', 'tempchart');
+  svg.setAttribute('role', 'img');
 
+  const podsumowanie =
+    liczPomiary(readings.length) + ' · ' + fmtShortDate(t0) + ' – ' + fmtShortDate(t1);
+  svg.setAttribute('aria-label', 'Wykres temperatury, ' + podsumowanie);
+
+  const linia = (x1, x2, y1, y2, cls) => {
+    const l = document.createElementNS(ns, 'line');
+    l.setAttribute('x1', r1(x1)); l.setAttribute('x2', r1(x2));
+    l.setAttribute('y1', r1(y1)); l.setAttribute('y2', r1(y2));
+    l.setAttribute('class', cls);
+    svg.append(l);
+  };
+
+  const etykieta = (cx, cy, tekst) => {
+    const el = document.createElementNS(ns, 'text');
+    el.setAttribute('x', r1(cx)); el.setAttribute('y', r1(cy));
+    el.setAttribute('class', 'axis');
+    el.textContent = tekst;
+    svg.append(el);
+    return el;
+  };
+
+  // ---- siatka pozioma: stopnie ----
   for (let deg = Math.ceil(loT); deg <= hiT; deg++) {
-    const line = document.createElementNS(ns, 'line');
-    line.setAttribute('x1', padL); line.setAttribute('x2', W - padR);
-    line.setAttribute('y1', y(deg)); line.setAttribute('y2', y(deg));
-    line.setAttribute('class', 'grid');
-    svg.append(line);
-
-    const lab = document.createElementNS(ns, 'text');
-    lab.setAttribute('x', 2); lab.setAttribute('y', y(deg) + 3);
-    lab.setAttribute('class', 'axis');
-    lab.textContent = deg;
-    svg.append(lab);
+    linia(padL, right, y(deg), y(deg), 'grid');
+    etykieta(2, y(deg) + 4, deg);
   }
 
-  const path = document.createElementNS(ns, 'path');
-  path.setAttribute('d', readings.map((r, i) => (i ? 'L' : 'M') + x(r.at) + ' ' + y(r.value)).join(' '));
-  path.setAttribute('class', 'templine');
-  svg.append(path);
+  // ---- oś X ----
+  // Każda lokalna północ w zakresie wykresu. Liczymy po kalendarzu, nie
+  // przez dodawanie 24 godzin, żeby zmiana czasu nie przesunęła kresek.
+  const polnoce = [];
+  const dzien = new Date(startOfDay(t0));
+  dzien.setDate(dzien.getDate() + 1);
+  dzien.setHours(0, 0, 0, 0);
+  while (dzien.getTime() <= t1) {
+    polnoce.push(dzien.getTime());
+    dzien.setDate(dzien.getDate() + 1);
+    dzien.setHours(0, 0, 0, 0);
+  }
 
+  const osY = H - 5;
+  const etykiety = [];
+
+  if (polnoce.length) {
+    for (const t of polnoce) linia(x(t), x(t), padT, H - padB, 'grid day');
+
+    // Doby widoczne na wykresie; pierwsza zwykle jest ucięta.
+    const poczatki = [startOfDay(t0), ...polnoce];
+    for (let i = 0; i < poczatki.length; i++) {
+      const d = new Date(poczatki[i]);
+      const zmianaMiesiaca = i > 0 && new Date(poczatki[i - 1]).getMonth() !== d.getMonth();
+      // Dzień ze skrótem miesiąca tylko na pierwszej etykiecie i przy zmianie
+      // miesiąca — inaczej na 375 px podpisy by się zlepiły.
+      const tekst = i === 0 || zmianaMiesiaca ? fmtShortDate(poczatki[i]) : String(d.getDate());
+      const od = Math.max(x(poczatki[i]), padL);
+      const doX = i + 1 < poczatki.length ? x(poczatki[i + 1]) : right;
+      const anchor = i === 0 ? 'start' : i === poczatki.length - 1 ? 'end' : 'middle';
+      etykiety.push({ el: etykieta(0, osY, tekst), at: (od + doX) / 2, anchor });
+    }
+  } else {
+    /* Cały wykres mieści się w jednej dobie — wtedy podpisy dni nic nie dają
+       (data i tak stoi w nagłówku), więc oś pokazuje godziny. */
+    const krok = AXIS_HOUR_STEPS.find((k) => (k / span) * (right - padL) >= 44) ||
+      AXIS_HOUR_STEPS[AXIS_HOUR_STEPS.length - 1];
+    const g = new Date(t0);
+    g.setMinutes(Math.ceil(g.getMinutes() / (krok / MIN)) * (krok / MIN), 0, 0);
+    for (let t = g.getTime(); t <= t1; t += krok) {
+      linia(x(t), x(t), padT, H - padB, 'grid day');
+      etykiety.push({ el: etykieta(0, osY, fmtTime(t)), at: x(t), anchor: 'middle' });
+    }
+  }
+
+  // ---- linia temperatury ----
+  // Identyczne znaczniki czasu rozsuwamy o włos, żeby nachylenie nie wyszło
+  // nieskończone.
+  const pkt = [];
   for (const r of readings) {
+    let px = x(r.at);
+    if (pkt.length && px <= pkt[pkt.length - 1].x) px = pkt[pkt.length - 1].x + 0.01;
+    pkt.push({ x: px, y: y(r.value), at: r.at, v: r.value });
+  }
+
+  const odcinki = [[pkt[0]]];
+  for (let i = 1; i < pkt.length; i++) {
+    if (readings[i].at - readings[i - 1].at > TEMP_GAP_MS) odcinki.push([pkt[i]]);
+    else odcinki[odcinki.length - 1].push(pkt[i]);
+  }
+
+  for (const odc of odcinki) {
+    if (odc.length < 2) continue; // samotny pomiar — zostaje sam punkt
+    const path = document.createElementNS(ns, 'path');
+    path.setAttribute('d', monotonePath(odc));
+    path.setAttribute('class', 'templine');
+    svg.append(path);
+  }
+
+  for (const p of pkt) {
     const c = document.createElementNS(ns, 'circle');
-    c.setAttribute('cx', x(r.at)); c.setAttribute('cy', y(r.value)); c.setAttribute('r', 3);
+    c.setAttribute('cx', r1(p.x)); c.setAttribute('cy', r1(p.y)); c.setAttribute('r', 3);
     c.setAttribute('class', 'temppoint');
+    const tyt = document.createElementNS(ns, 'title');
+    tyt.textContent = fmtTemp(p.v) + ' · ' + fmtShortDate(p.at) + ' ' + fmtTime(p.at);
+    c.append(tyt);
     svg.append(c);
   }
 
   $('tempChart').textContent = '';
   $('tempChart').append(svg);
-  $('tempRange').textContent =
-    liczPomiary(readings.length) + ' · ' + fmtShortDate(t0) + ' – ' + fmtShortDate(t1);
+  // Szerokość tekstu da się zmierzyć dopiero w dokumencie.
+  layoutAxisLabels(etykiety, padL, right);
+  $('tempRange').textContent = podsumowanie;
 }
 
 // Etykieta mówi, co zrobi stuknięcie, a nie w jakim stanie jest filtr.
