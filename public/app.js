@@ -358,6 +358,28 @@ const lastMed = () => {
 
 const labelOfMed = (m) => m.name || MED_PRESETS[m.kind] || 'Lek';
 
+/* ------------------------------------------------------------------
+   Dopasowanie nazwy do wpisanej frazy — jedna funkcja dla WSZYSTKICH
+   pól szukania (lista „Wszystkie leki”, filtr historii podań).
+
+   Pisząc na telefonie nikt nie sięga po ogonki, więc wielkość liter
+   i polskie znaki muszą zniknąć z obu stron porównania: `sola` ma
+   znaleźć „Inhalacja solą”. NFD rozkłada literę z diakrytykiem na
+   literę i znak łączony, który potem wyrzucamy — ale „ł” to w Unicode
+   osobna litera bez rozkładu, więc podmieniamy ją z ręki. */
+const szukajKey = (s) =>
+  String(s || '')
+    .toLocaleLowerCase('pl-PL')
+    .replace(/ł/g, 'l')
+    .normalize('NFD')
+    .replace(/[̀-ͯ]/g, '');
+
+// Pusta fraza pasuje do wszystkiego — filtr wyłączony to brak filtra.
+const pasujeNazwa = (nazwa, fraza) => {
+  const f = szukajKey(fraza).trim();
+  return !f || szukajKey(nazwa).includes(f);
+};
+
 /* Tożsamość leku na potrzeby odstępów między dawkami. Dla „inne” sam
    `kind` nie wystarczy — Nurofen i Zyrtec mają ten sam rodzaj, a to
    dwa różne preparaty, więc rozróżniamy je po nazwie. */
@@ -857,6 +879,7 @@ function render() {
   renderDays();
   // Otwarty panel leku zostaje otwarty — odświeża mu się tylko treść.
   if (medInfoKey) renderMedInfo();
+  if (sheetStack.includes('medAllSheet')) renderMedAll();
 }
 
 /* Pusty zegar nie dostaje atrapy w stylu „--:--” ani samotnej kreski —
@@ -1467,6 +1490,14 @@ function renderMeds() {
 
   renderMedTiles(now);
 
+  /* Liczba na przycisku mówi, czego się spodziewać po drugiej stronie —
+     bez niej nie wiadomo, czy lista jest warta tapnięcia. Przy zerze nie
+     ma tam nic, więc przycisku też nie ma. */
+  const ileLekow = medAllList().length;
+  const allBtn = $('medAllBtn');
+  allBtn.textContent = 'Wszystkie leki (' + ileLekow + ')';
+  allBtn.classList.toggle('hidden', !ileLekow);
+
   const list = $('medList');
   /* Liste budujemy od zera, wiec odsloniety wiersz przestaje istniec.
      Stan gestu zerujemy TU, zanim zniknie element — inaczej zostalaby
@@ -1478,17 +1509,28 @@ function renderMeds() {
   rowOpen = null;
   rowDrag = null;
   list.textContent = '';
-  const meds = allMeds().slice().reverse();
 
-  if (!meds.length) {
+  /* `chrono` zostaje PEŁNE, nawet przy włączonym filtrze: odstęp „X po
+     poprzedniej dawce” liczy się względem poprzedniej dawki tego samego
+     leku, a nie poprzedniego WIDOCZNEGO wiersza. Po przefiltrowaniu obu
+     list odstępy skakałyby razem z filtrem. */
+  const chrono = allMeds();
+  const fraza = $('medHistSearch').value;
+  const meds = chrono.filter((m) => pasujeNazwa(labelOfMed(m), fraza)).reverse();
+
+  // Bez ani jednego podania nie ma czego filtrować — pole znika.
+  $('medHistSearch').classList.toggle('hidden', !chrono.length);
+
+  if (!chrono.length || !meds.length) {
     const li = document.createElement('li');
     li.className = 'empty';
-    li.textContent = 'Brak zapisanych podań.';
+    li.textContent = chrono.length
+      ? 'Żaden lek nie pasuje do filtra.'
+      : 'Brak zapisanych podań.';
     list.append(li);
     return;
   }
 
-  const chrono = allMeds();
   let lastDay = null;
 
   for (const m of meds) {
@@ -1898,6 +1940,10 @@ function odmiana(n, poj, kilka, wiele) {
 
 const liczPomiary = (n) => n + ' ' + odmiana(n, 'pomiar', 'pomiary', 'pomiarów');
 
+/* „Kaszel ×3” czytało się dwuznacznie — trzy dni czy trzy razy? Zapis
+   słowny nie zostawia na to miejsca. Ten sam mechanizm odmiany co wyżej. */
+const liczRazy = (n) => n + ' ' + odmiana(n, 'raz', 'razy', 'razy');
+
 /* Dla ODSTĘPU między dwoma zdarzeniami zostaje upływ czasu — tu kalendarz
    byłby błędem. Dawka o 23:00 i następna o 01:00 dzieli dwie godziny,
    a nie „jeden dzień”; przy lekach to różnica, która ma znaczenie. */
@@ -1924,6 +1970,15 @@ function fmtAgo(ts, now) {
 
 // Odstęp MIĘDZY dwoma wpisami — tu data nie ma sensu, więc tylko dwa progi.
 const fmtGap = (ms) => (ms <= AGO_HOURS_CAP ? fmtDur(ms) : fmtDaysElapsed(ms));
+
+/* „Ile temu” BEZ progu z `fmtAgo`. Tam powyżej kilku dni relatywność
+   ustępuje dacie, bo data stoi w podpisie sama. Na liście „Wszystkie leki”
+   data jest zawsze obok, a to właśnie „ile temu” czyta się tam wzrokiem
+   („kiedy ostatnio antybiotyk?”), więc zostaje przy każdym wieku wpisu. */
+const fmtAgoKrotko = (ts, now) =>
+  now - ts <= AGO_HOURS_CAP
+    ? fmtAgo(ts, now)
+    : odmianaDni(Math.max(1, calendarDaysAgo(ts, now))) + ' temu';
 
 // Temperatura po polsku: przecinek, jedno miejsce po przecinku.
 const fmtTemp = (v) => Number(v).toFixed(1).replace('.', ',') + '°';
@@ -2609,7 +2664,21 @@ function buildSummary() {
   };
 
   const objawy = licz(ep.symptoms.filter((s) => s.kind !== 'fever'), symptomLabel);
-  const leki = licz(ep.meds, labelOfMed);
+
+  /* Leki NIE idą przez `licz`: grupujemy po `medKey` (tak samo jak panel
+     szczegółów, więc liczby się zgadzają) i sortujemy od ostatnio
+     podanego, a nie po liczbie podań. Lekarza interesuje przede wszystkim,
+     co dziecko bierze TERAZ. Data ostatniego podania jedzie razem
+     z nazwą — bez niej „20” czytało się jak liczba dni. */
+  const lekiMap = new Map();
+  for (const m of ep.meds) {
+    const k = medKey(m);
+    const g = lekiMap.get(k);
+    // ep.meds jest chronologiczne, wiec zostaje pisownia z najnowszego podania.
+    if (g) { g.n++; g.last = m.given; g.name = labelOfMed(m); }
+    else lekiMap.set(k, { key: k, name: labelOfMed(m), n: 1, last: m.given });
+  }
+  const leki = [...lekiMap.values()].sort((a, b) => b.last - a.last);
 
   // Rozbicie na doby, od najnowszej.
   const dayList = [];
@@ -2652,8 +2721,17 @@ function summaryToText(s) {
   } else {
     linie.push('Temperatura: nie mierzono');
   }
-  linie.push('Objawy: ' + (s.objawy.length ? s.objawy.map(([k, n]) => k + ' ×' + n).join(', ') : 'brak zapisanych'));
-  linie.push('Leki: ' + (s.leki.length ? s.leki.map(([k, n]) => k + ' ×' + n).join(', ') : 'brak zapisanych'));
+  linie.push('Objawy: ' + (s.objawy.length ? s.objawy.map(([k, n]) => k + ' ' + liczRazy(n)).join(', ') : 'brak zapisanych'));
+
+  // Leki tak samo jak na ekranie: wiersz na lek, od ostatnio podanego.
+  if (s.leki.length) {
+    linie.push('Leki:');
+    for (const g of s.leki) {
+      linie.push('   ' + g.name + ' — ' + liczPodania(g.n) + ' · ostatnio ' + fmtShortDate(g.last));
+    }
+  } else {
+    linie.push('Leki: brak zapisanych');
+  }
 
   for (const d of s.dayList) {
     linie.push('');
@@ -2710,9 +2788,46 @@ function renderDoctor() {
   fakt('Temperatura', s.fevers.length
     ? liczPomiary(s.fevers.length) + ' · najwyższa ' + fmtTemp(s.maxTemp) + ' (' + fmtShortDate(s.maxAt) + ')'
     : 'nie mierzono');
-  fakt('Objawy', s.objawy.length ? s.objawy.map(([k, n]) => k + ' ×' + n).join(', ') : 'brak zapisanych');
-  fakt('Leki', s.leki.length ? s.leki.map(([k, n]) => k + ' ×' + n).join(', ') : 'brak zapisanych');
+  fakt('Objawy', s.objawy.length ? s.objawy.map(([k, n]) => k + ' ' + liczRazy(n)).join(', ') : 'brak zapisanych');
   body.append(fakty);
+
+  /* Leki dostają własną sekcję z wierszem na lek. W jednej zbitej linii
+     („Amotaks ×20, …”) liczba stała bez jednostki i czytało się ją jak
+     liczbę dni — a w gabinecie to pomyłka w najgorszym miejscu. */
+  const lekiTytul = document.createElement('h4');
+  lekiTytul.className = 'sheet-sub';
+  lekiTytul.textContent = 'Leki';
+  body.append(lekiTytul);
+
+  const lekiLista = document.createElement('ul');
+  lekiLista.className = 'doc-meds';
+
+  if (!s.leki.length) {
+    const li = document.createElement('li');
+    li.className = 'doc-med-sub';
+    li.textContent = 'brak zapisanych';
+    lekiLista.append(li);
+  } else {
+    for (const g of s.leki) {
+      const li = document.createElement('li');
+
+      const dot = document.createElement('span');
+      dot.className = 'doc-med-dot';
+      dot.style.background = medColorOfKey(g.key);
+
+      const tekst = document.createElement('span');
+      const nazwa = document.createElement('b');
+      nazwa.textContent = g.name;
+      const sub = document.createElement('span');
+      sub.className = 'doc-med-sub';
+      sub.textContent = ' — ' + liczPodania(g.n) + ' · ostatnio ' + fmtShortDate(g.last);
+      tekst.append(nazwa, sub);
+
+      li.append(dot, tekst);
+      lekiLista.append(li);
+    }
+  }
+  body.append(lekiLista);
 
   for (const d of s.dayList) {
     const sek = document.createElement('div');
@@ -3109,6 +3224,108 @@ function deleteMedNoteSheet() {
   deleteMedNote(medNoteKey);
   closeMedNoteSheet();
 }
+
+// ---------- panel „wszystkie leki” ----------
+
+/* ------------------------------------------------------------------
+   Lista wszystkich leków osoby, od ostatnio podanego.
+
+   Powód istnienia: „kiedy ostatnio podawano lek X” to cecha LEKU, a nie
+   zdarzenie w strumieniu. Kafelki pokazują tylko ostatni tydzień, a
+   historia podań jest chronologiczna — antybiotyk podany dziesięć dni
+   temu wymagał przewijania stu kilkudziesięciu wierszy. Tutaj stoi
+   w pierwszej garści pozycji.
+
+   Grupowanie po `medKey`, dokładnie jak `medInfo`, więc liczby zgadzają
+   się z panelem szczegółów. Zero wyliczeń poza zapisanymi faktami —
+   żadnych progów ani „pora na kolejną dawkę”, patrz README.
+   ------------------------------------------------------------------ */
+function medAllList() {
+  const groups = new Map();
+  for (const m of allMeds()) {
+    const key = medKey(m);
+    const g = groups.get(key);
+    // allMeds() jest chronologiczne, wiec zostaje pisownia i czas
+    // z NAJNOWSZEGO podania — ta sama, co na kafelkach i w historii.
+    if (g) { g.count++; g.last = m.given; g.name = labelOfMed(m); }
+    else groups.set(key, { key, name: labelOfMed(m), count: 1, last: m.given });
+  }
+  return [...groups.values()].sort((a, b) => b.last - a.last);
+}
+
+function renderMedAll() {
+  const now = Date.now();
+  const leki = medAllList();
+  const body = $('medAllBody');
+  /* Pole szukania leży POZA przebudowywanym wnętrzem, więc render() co
+     minutę nie czyści wpisanej frazy ani nie zabiera fokusu. Pozycję
+     przewijania oddajemy z tego samego powodu co w panelu leku. */
+  const scroll = body.scrollTop;
+  body.textContent = '';
+
+  const fraza = $('medAllSearch').value;
+  const widoczne = leki.filter((g) => pasujeNazwa(g.name, fraza));
+
+  $('medAllSearch').classList.toggle('hidden', !leki.length);
+
+  if (!widoczne.length) {
+    const p = document.createElement('p');
+    p.className = 'empty';
+    p.textContent = leki.length
+      ? 'Żaden lek nie pasuje do szukanej nazwy.'
+      : 'Brak zapisanych podań.';
+    body.append(p);
+    body.scrollTop = scroll;
+    return;
+  }
+
+  const list = document.createElement('ul');
+  list.className = 'list';
+
+  for (const g of widoczne) {
+    const li = document.createElement('li');
+    li.dataset.medKey = g.key;
+
+    const pill = document.createElement('div');
+    pill.className = 'pill med';
+    pill.style.background = medColorOfKey(g.key);
+
+    const box = document.createElement('div');
+    box.className = 'entry';
+    const title = document.createElement('div');
+    title.className = 'entry-time';
+    title.textContent = g.name;
+    const meta = document.createElement('div');
+    meta.className = 'entry-meta';
+    // „Ile temu” i dokładna data obok siebie: pierwsze czyta się szybciej,
+    // drugie jest tym, co się mówi lekarzowi.
+    meta.textContent = fmtAgoKrotko(g.last, now) + ' · ' +
+      fmtShortDate(g.last) + ' ' + fmtTime(g.last);
+    box.append(title, meta);
+
+    const count = document.createElement('div');
+    count.className = 'med-all-count';
+    // Słownie, nie „×20” — liczba bez jednostki czyta się jak liczba dni.
+    count.textContent = liczPodania(g.count);
+
+    li.append(pill, box, count);
+    list.append(li);
+  }
+
+  body.append(list);
+  body.scrollTop = scroll;
+}
+
+function openMedAllSheet() {
+  $('medAllSearch').value = '';
+  renderMedAll();
+  /* Przewinięcie treści na górę MUSI być przed odsłonięciem panelu —
+     z tego samego powodu co w `openMedInfoSheet`. */
+  $('medAllBody').scrollTop = 0;
+  openSheet('medAllSheet');
+}
+
+const closeMedAllSheet = () => closeSheet('medAllSheet');
 
 // ---------- szybki pomiar temperatury ----------
 
@@ -3664,6 +3881,26 @@ $('medMenuClose').addEventListener('click', closeMedMenu);
 $('medMenuSheet').addEventListener('click', (ev) => {
   if (ev.target.id === 'medMenuSheet') closeMedMenu();
 });
+
+$('medAllBtn').addEventListener('click', openMedAllSheet);
+$('medAllClose').addEventListener('click', closeMedAllSheet);
+$('medAllSheet').addEventListener('click', (ev) => {
+  if (ev.target.id === 'medAllSheet') closeMedAllSheet();
+});
+// Filtrowanie w miarę pisania: przebudowujemy samą listę, bez pola.
+$('medAllSearch').addEventListener('input', renderMedAll);
+/* Delegacja, bo lista jest odbudowywana przy każdym renderze. Panel
+   szczegółów staje NAD tą listą — mechanika stosu paneli jest w
+   `openSheet`, więc tu nie ma nic do zrobienia poza wywołaniem. */
+$('medAllBody').addEventListener('click', (ev) => {
+  const li = ev.target.closest('li[data-med-key]');
+  if (li) openMedInfoSheet(li.dataset.medKey);
+});
+
+/* Filtr historii podań nie trzyma własnego stanu: źródłem prawdy jest
+   wartość pola, a `renderMeds` ją czyta. Dzięki temu render() co 15 s
+   (synchronizacja) ani co minutę nie czyści wpisanej frazy. */
+$('medHistSearch').addEventListener('input', renderMeds);
 
 $('medInfoClose').addEventListener('click', closeMedInfoSheet);
 $('medInfoSheet').addEventListener('click', (ev) => {
@@ -4221,6 +4458,7 @@ const SHEET_CLOSE = {
   clockSheet: closeClock,
   editor: closeEditor,
   medSheet: closeMedSheet,
+  medAllSheet: closeMedAllSheet,
   medInfoSheet: closeMedInfoSheet,
   medNoteSheet: closeMedNoteSheet,
   medRemSheet: closeMedRemSheet,

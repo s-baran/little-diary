@@ -657,6 +657,8 @@ body.sleeping .toggle { background: var(--awake-fill); }
    dokładamy tutaj, a nie na `.chart-head`, żeby nie rozpychać nagłówka
    wykresu temperatury, który jest zagnieżdżony w `#tempChartBox`. */
 #view-sick > .chart-head { margin-bottom: 10px; }
+/* Ten sam rząd (tytuł + przycisk nad listą) nad „Historią podań”. */
+#view-meds > .chart-head { margin-bottom: 10px; }
 
 /* Dwa przyciski trzymamy razem po prawej. Na 320 px tytuł i tak nie zmieści
    się w jednym rzędzie z nimi, więc pozwalamy im zawinąć się pod spód
@@ -767,6 +769,33 @@ body.sleeping .toggle { background: var(--awake-fill); }
 
 .doc-facts b { flex: 0 0 80px; color: var(--muted); font-weight: 600; }
 
+/* Leki w podsumowaniu: wiersz na lek. Nazwa wytłuszczona, resztę („20
+   podań · ostatnio 23 lis”) wygaszamy — ma się czytać jako podpis do
+   nazwy, a nie jako druga, równorzędna informacja. */
+.doc-meds { margin: 6px 0 2px; padding: 0; list-style: none; }
+
+.doc-meds li {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 6px 0;
+  font-size: 14px;
+  line-height: 1.35;
+}
+
+.doc-meds .doc-med-dot {
+  flex: 0 0 auto;
+  width: 8px;
+  height: 8px;
+  /* Kropka równa się z pierwszym wierszem tekstu, a nie z jego górą. */
+  margin-top: 6px;
+  border-radius: 50%;
+  background: var(--muted);
+}
+
+.doc-meds b { font-weight: 600; overflow-wrap: anywhere; }
+.doc-meds .doc-med-sub { color: var(--muted); }
+
 .doc-day { margin-top: 18px; }
 
 .doc-day-head {
@@ -820,7 +849,19 @@ body.sleeping .toggle { background: var(--awake-fill); }
 
 /* Ten panel nie ma przyklejonego rzędu przycisków, który w pozostałych
    arkuszach nosi dolny padding — więc dokłada go sama treść. */
-#medInfoSheet .doc-body { margin-bottom: calc(10px + env(safe-area-inset-bottom)); }
+#medInfoSheet .doc-body,
+#medAllSheet .doc-body { margin-bottom: calc(10px + env(safe-area-inset-bottom)); }
+
+/* Liczba podań po prawej stronie wiersza listy „Wszystkie leki”. Wygaszona
+   i nie zawija się — nazwa leku ma pierwszeństwo w rozdziale szerokości. */
+.med-all-count {
+  flex: 0 0 auto;
+  align-self: center;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  color: var(--muted);
+}
 
 /* ---------- notatka o leku ---------- */
 
@@ -999,6 +1040,34 @@ body.sleeping .toggle { background: var(--awake-fill); }
   text-transform: uppercase;
   color: var(--muted);
 }
+
+/* Pole filtrowania nad listą. Ta sama forma, co pola w panelach
+   (`.sheet-box input`), ale ta reguła tam nie dosięga, więc wygląd
+   siedzi w klasie — jednej dla historii podań i dla panelu „Wszystkie
+   leki”. `type="search"` dokłada w WebKicie własny wygląd i krzyżyk
+   o innej barwie, stąd `appearance: none`. */
+.list-search {
+  display: block;
+  width: 100%;
+  /* 44 px celu dotyku wychodzi z paddingu i wysokości tekstu. */
+  padding: 12px 14px;
+  margin: 0 0 10px;
+  font-size: 16px;
+  color: var(--text);
+  background: var(--bg-card);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  appearance: none;
+  -webkit-appearance: none;
+}
+
+.list-search::placeholder { color: var(--muted); }
+.list-search:focus { outline: 2px solid var(--sleep); outline-offset: -1px; }
+.list-search::-webkit-search-cancel-button { -webkit-appearance: none; appearance: none; }
+
+/* Pole w panelu pełnoekranowym stoi między nagłówkiem a przewijaną
+   treścią, więc potrzebuje odstępu od „Zamknij”. */
+.doc-box > .list-search { margin: 14px 0 0; }
 
 .list, .days { margin: 0; padding: 0; list-style: none; }
 

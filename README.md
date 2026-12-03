@@ -82,6 +82,12 @@ med_notes(id TEXT PK, child TEXT, med_key TEXT, note TEXT, deleted INTEGER, rev 
 
 Pole edycji siedzi w **osobnym panelu**, nie we wnętrzu panelu leku: tamto jest przebudowywane przy każdym renderze (co minutę i po synchronizacji), więc pole wpisane w nie znikałoby w połowie zdania.
 
+### Lista leków i szukanie
+
+„Kiedy ostatnio podawano lek X” to cecha **leku**, a nie zdarzenie w strumieniu — a strumień to jedyne, co pokazywała historia podań. Kafelki obejmują ostatni tydzień, więc antybiotyk sprzed dziesięciu dni wymagał przewinięcia stu kilkudziesięciu wierszy i wejścia w szczegóły. Stąd panel **„Wszystkie leki”** nad historią podań: wszystkie leki osoby, grupowane po `medKey` (dokładnie jak panel szczegółów, więc liczby się zgadzają), posortowane **od ostatnio podanego**. Wiersz niesie kolor leku, nazwę, „ile temu” razem z dokładną datą i liczbę podań słownie — „20 podań”, nie „×20”, bo liczba bez jednostki czytała się jak liczba dni. Tapnięcie otwiera istniejący panel szczegółów, warstwę wyżej (ta sama mechanika stosu co reszta paneli).
+
+Dwa pola szukania — w tym panelu i nad historią podań — dzielą jedną funkcję dopasowania (`pasujeNazwa` / `szukajKey`). Porównanie ignoruje wielkość liter **i polskie znaki**, bo pisząc na telefonie nikt nie sięga po ogonki: `sola` znajduje „Inhalacja solą”. Diakrytyki zdejmuje `normalize('NFD')`, a „ł” osobną podmianą — w Unicode to samodzielna litera bez rozkładu. Filtr historii nie trzyma własnego stanu: źródłem prawdy jest wartość pola, więc `render()` (co minutę i po każdej synchronizacji) go nie czyści. Odstęp „X po poprzedniej dawce” liczy się dalej względem poprzedniej dawki **tego samego leku**, a nie poprzedniego widocznego wiersza — lista do liczenia odstępów zostaje nieprzefiltrowana.
+
 ### Czas względny
 
 „Ile temu” ma trzy progi: do doby godziny i minuty, do 5 dni pełne dni, powyżej data z godziną. Bez tego ekran po tygodniu przerwy pokazywał `747h temu`. Tykający zegar w nagłówkach żyje tylko w obrębie doby — dalej ustępuje miejsca dacie ostatniego wpisu. Stuknięcie w podpis z czasem względnym pokazuje dokładną datę w znikającym dymku; kliknięcie jest przechwytywane, żeby nie uruchomiło akcji przycisku pod spodem.

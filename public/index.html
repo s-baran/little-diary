@@ -93,7 +93,17 @@
     <!-- Kafelki buduje app.js: liczba wlasnych lekow zalezy od historii. -->
     <div class="meds-buttons" id="medButtons"></div>
 
-    <h2 class="section-title">Historia podań</h2>
+    <!-- „Kiedy ostatnio podawano lek X” to cecha LEKU, nie zdarzenie
+         w strumieniu — stąd osobne wejście nad historią podań. -->
+    <div class="chart-head">
+      <h2 class="section-title">Historia podań</h2>
+      <span class="head-actions">
+        <button class="link-btn accent" id="medAllBtn" type="button">Wszystkie leki</button>
+      </span>
+    </div>
+    <input type="search" class="list-search" id="medHistSearch"
+           placeholder="Filtruj po nazwie leku" autocomplete="off"
+           enterkeyhint="search" aria-label="Filtruj historię podań po nazwie leku">
     <ul class="list" id="medList"></ul>
   </section>
 
@@ -173,6 +183,25 @@
     <div class="sheet-actions">
       <button class="ghost" id="doctorCopy">Kopiuj jako tekst</button>
     </div>
+  </div>
+</div>
+
+<!-- Wszystkie leki osoby, od ostatnio podanego. Stoi W DOM-ie PRZED panelem
+     szczegółów leku: oba panele mają ten sam `z-index`, więc o tym, który
+     leży na wierzchu, decyduje kolejność w dokumencie — a szczegóły leku
+     otwierają się właśnie z tej listy, czyli nad nią. -->
+<div id="medAllSheet" class="sheet full hidden">
+  <div class="sheet-box doc-box">
+    <div class="doc-top">
+      <h3 id="medAllTitle">Wszystkie leki</h3>
+      <button class="link-btn" id="medAllClose" type="button">Zamknij</button>
+    </div>
+    <!-- Bez autofokusu: przy kilkunastu lekach szybciej przewinąć wzrokiem
+         niż pisać, a klawiatura zjadłaby pół listy. -->
+    <input type="search" class="list-search" id="medAllSearch"
+           placeholder="Szukaj leku" autocomplete="off"
+           enterkeyhint="search" aria-label="Szukaj leku po nazwie">
+    <div id="medAllBody" class="doc-body"></div>
   </div>
 </div>
 
