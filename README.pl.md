@@ -55,8 +55,8 @@ a strumień podań znaczyłby przewinięcie stu wierszy.
 ## Uruchomienie lokalne
 
 ```bash
-git clone <adres-repozytorium> sen
-cd sen
+git clone https://github.com/s-baran/little-diary.git
+cd little-diary
 cp .env.example .env     # uzupełnij APP_PASSWORD i APP_SECRET
 docker compose up -d --build
 ```
@@ -75,7 +75,7 @@ lekarska i jeden harmonogram przypomnień. Skrypt nigdy nie kopiuje niczyjej pra
 generuje wszystko od zera i zawsze względem chwili uruchomienia:
 
 ```bash
-docker compose run --rm -v "$PWD/tools:/app/tools" sen node tools/seed-demo.js
+docker compose run --rm -v "$PWD/tools:/app/tools" little-diary node tools/seed-demo.js
 ```
 
 (Katalog `tools` nie jest w obrazie, stąd podmontowanie go z repozytorium.) Skrypt odmawia ruszania
@@ -84,10 +84,10 @@ katalogu danych:
 
 ```bash
 docker run --rm -v "$PWD/tools:/app/tools" -v "$PWD/data:/data" \
-  -e APP_PASSWORD=x -e APP_SECRET=x sen:latest node tools/seed-demo.js
+  -e APP_PASSWORD=x -e APP_SECRET=x little-diary:latest node tools/seed-demo.js
 ```
 
-Żeby zacząć od zera: zatrzymaj kontener i skasuj `data/sen.db`.
+Żeby zacząć od zera: zatrzymaj kontener i skasuj `data/little-diary.db`.
 
 ### Bez compose
 
@@ -126,7 +126,7 @@ nie ponowna instalacja na każdym telefonie.
 ## Architektura
 
 ```
-przeglądarka (PWA)  ──HTTPS──>  nginx  ──>  kontener sen  ──>  SQLite
+przeglądarka (PWA)  ──HTTPS──>  nginx  ──>  kontener little-diary  ──>  SQLite
    localStorage                                Node 24
    + service worker                         (bez zależności npm)
 ```
@@ -182,7 +182,7 @@ zwykłym, edytowalnym polem w formularzu. Dopełniacz wpisany ręcznie przestaje
 wyliczony dalej się przelicza.
 
 Lista osób synchronizuje się jak każda inna tabela. **Wybrana osoba już nie** — to ustawienie
-urządzenia w `sen.ui`, obok ukrytych kart, żeby każde z rodziców mogło patrzeć na inne dziecko.
+urządzenia w `little-diary.ui`, obok ukrytych kart, żeby każde z rodziców mogło patrzeć na inne dziecko.
 Usunięcie osoby jest miękkie i nie rusza jej wpisów; ostatniej osoby nie da się usunąć.
 
 Serwer odsyła wpisy **wszystkich** osób, a filtruje je klient (`allEvents()`, `allMeds()`,
@@ -300,7 +300,7 @@ akcji przycisku pod spodem.
 
 ### Ustawienia
 
-Ukrywanie kart siedzi w `localStorage` pod osobnym kluczem `sen.ui` i **nie jest synchronizowane**.
+Ukrywanie kart siedzi w `localStorage` pod osobnym kluczem `little-diary.ui` i **nie jest synchronizowane**.
 To, że jedno z rodziców nie używa karty „Sen”, nie znaczy, że ma zniknąć drugiemu z telefonu.
 Ukrycie wszystkich kart jest zablokowane.
 
@@ -378,7 +378,7 @@ subskrypcję na każdym urządzeniu.
 **Subskrypcja jest per urządzenie i per przeglądarka**, nie per konto. Przeglądarka wiąże ją z
 instalacją service workera, więc włączenie powiadomień na telefonie nie włącza ich na laptopie — i
 odwrotnie. Dlatego stanem przełącznika w Ustawieniach jest to, co zwróci
-`pushManager.getSubscription()`, a nie nic z `sen.ui` ani z synchronizacji; serwer trzyma w
+`pushManager.getSubscription()`, a nie nic z `little-diary.ui` ani z synchronizacji; serwer trzyma w
 `push_subs` listę adresów urządzeń, bez klucza osoby. Zgody pytamy wyłącznie z kliknięcia w
 przełącznik: bez gestu użytkownika przeglądarki odrzucają `requestPermission()`, a raz odmówionej
 zgody nie da się już poprosić z kodu — wtedy apka mówi wprost, że trzeba ją odblokować w
@@ -493,15 +493,15 @@ samodzielna wersja z repozytorium odpięłaby apkę od reverse proxy.
 wyłącznie ścieżek względnych, więc przeniesienie na subdomenę nie wymaga zmian w kodzie — wystarczy
 nowy vhost.
 
-**Upstream przez zmienną w nginx.** Zwykłe `proxy_pass http://sen:8080` sprawia, że nginx **nie
+**Upstream przez zmienną w nginx.** Zwykłe `proxy_pass http://little-diary:8080` sprawia, że nginx **nie
 wstanie**, gdy kontener jest zatrzymany (`host not found in upstream`). Dlatego:
 
 ```nginx
-location ^~ /sen/ {
+location ^~ /dzienniczek/ {
     resolver 127.0.0.11 valid=10s ipv6=off;
-    set $sen_upstream http://sen:8080;
-    rewrite ^/sen/(.*)$ /$1 break;
-    proxy_pass $sen_upstream;
+    set $ld_upstream http://little-diary:8080;
+    rewrite ^/dzienniczek/(.*)$ /$1 break;
+    proxy_pass $ld_upstream;
 }
 ```
 
@@ -519,7 +519,7 @@ wdrożona poprawka potrafi nie dotrzeć na telefon nawet przez dobę.
 Cały stan to jeden plik SQLite:
 
 ```bash
-sqlite3 data/sen.db ".backup kopia.db"
+sqlite3 data/little-diary.db ".backup kopia.db"
 ```
 
 Automatycznego backupu **nie ma** — świadoma decyzja.

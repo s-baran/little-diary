@@ -1,4 +1,4 @@
-# Osobny projekt compose ("sen") - wariant samodzielny, do uruchomienia
+# Osobny projekt compose ("little-diary") - wariant samodzielny, do uruchomienia
 # u kogokolwiek: `docker compose up -d --build` i apka stoi na
 # http://localhost:8080/.
 #
@@ -10,10 +10,10 @@
 # `docker-compose.proxy.example.yml`.
 
 services:
-  sen:
+  little-diary:
     build: .
-    image: sen:latest
-    container_name: sen
+    image: little-diary:latest
+    container_name: little-diary
     restart: unless-stopped
     environment:
       APP_PASSWORD: ${APP_PASSWORD:?ustaw APP_PASSWORD w .env}

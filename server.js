@@ -18,7 +18,22 @@ if (!PASSWORD || !SECRET) {
 }
 
 fs.mkdirSync(DATA_DIR, { recursive: true });
-const db = new DatabaseSync(path.join(DATA_DIR, 'sen.db'));
+
+/* Projekt nazywal sie wczesniej `sen`, wiec baza lezala w `sen.db`. Nowa
+   nazwa pliku to `little-diary.db`, ale istniejace instancje nie moga
+   wstac z pusta baza: gdy nowego pliku nie ma, a stary jest - uzywamy
+   starego. Gdy sa oba, nowy ma pierwszenstwo. Gdy nie ma zadnego,
+   tworzymy nowy. Wybor leci do logu, zeby bylo to widac przy wdrozeniu. */
+function pickDbFile() {
+  const nowy = path.join(DATA_DIR, 'little-diary.db');
+  const stary = path.join(DATA_DIR, 'sen.db');
+  if (fs.existsSync(nowy)) return { file: nowy, skad: 'nowa nazwa' };
+  if (fs.existsSync(stary)) return { file: stary, skad: 'stara nazwa (sen.db)' };
+  return { file: nowy, skad: 'nowa nazwa, plik tworzony od zera' };
+}
+const DB_CHOICE = pickDbFile();
+console.log('little-diary: baza = ' + DB_CHOICE.file + ' (' + DB_CHOICE.skad + ')');
+const db = new DatabaseSync(DB_CHOICE.file);
 db.exec("PRAGMA journal_mode = WAL");
 db.exec(`
   CREATE TABLE IF NOT EXISTS events (
@@ -729,8 +744,8 @@ const vapid = (() => {
    Domyslna wartosc wskazuje na repozytorium projektu: jest poprawnym
    https: URI w rozumieniu specyfikacji VAPID i nie wskazuje na zadna
    konkretna instancje. Wdrazajacy powinien ustawic APP_URL na adres
-   swojej apki (np. https://przyklad.pl/sen/). */
-const VAPID_SUB = (process.env.APP_URL || '').trim() || 'https://github.com/s-baran/Sen';
+   swojej apki (np. https://przyklad.pl/dzienniczek/). */
+const VAPID_SUB = (process.env.APP_URL || '').trim() || 'https://github.com/s-baran/little-diary';
 const VAPID_TTL_S = 12 * 3600;   // `exp` nie moze byc dalej niz 24 h
 
 /* Naglowek: `Authorization: vapid t=<JWT>, k=<klucz publiczny>`.
@@ -1237,6 +1252,13 @@ function serveStatic(req, res, urlPath) {
 
 const COOKIE_BASE = 'Path=/; HttpOnly; Secure; SameSite=Lax';
 
+/* Nazwa cookie zmienila sie razem z nazwa projektu. Zapisujemy nowa,
+   ale czytamy tez stara, zeby telefony z waznym `sen_auth` nie wyladowaly
+   na ekranie hasla. Przy wylogowaniu kasujemy obie. */
+const COOKIE_NAME = 'ld_auth';
+const COOKIE_NAME_OLD = 'sen_auth';
+const authCookie = (jar) => jar[COOKIE_NAME] || jar[COOKIE_NAME_OLD];
+
 const server = http.createServer(async (req, res) => {
   let urlPath;
   try {
@@ -1261,16 +1283,21 @@ const server = http.createServer(async (req, res) => {
     }
     attempts.delete(ip);
     return json(res, 200, { ok: true }, {
-      'Set-Cookie': `sen_auth=${makeToken()}; ${COOKIE_BASE}; Max-Age=${TOKEN_DAYS * 86400}`,
+      'Set-Cookie': `${COOKIE_NAME}=${makeToken()}; ${COOKIE_BASE}; Max-Age=${TOKEN_DAYS * 86400}`,
     });
   }
 
   if (urlPath === '/api/logout' && req.method === 'POST') {
-    return json(res, 200, { ok: true }, { 'Set-Cookie': `sen_auth=; ${COOKIE_BASE}; Max-Age=0` });
+    return json(res, 200, { ok: true }, {
+      'Set-Cookie': [
+        `${COOKIE_NAME}=; ${COOKIE_BASE}; Max-Age=0`,
+        `${COOKIE_NAME_OLD}=; ${COOKIE_BASE}; Max-Age=0`,
+      ],
+    });
   }
 
   if (urlPath.startsWith('/api/')) {
-    if (!tokenValid(parseCookies(req.headers.cookie).sen_auth)) {
+    if (!tokenValid(authCookie(parseCookies(req.headers.cookie)))) {
       return json(res, 401, { error: 'unauthorized' });
     }
 
@@ -1579,7 +1606,7 @@ const server = http.createServer(async (req, res) => {
   return serveStatic(req, res, urlPath);
 });
 
-server.listen(PORT, () => console.log('sen: nasluchuje na ' + PORT + ', dane w ' + DATA_DIR));
+server.listen(PORT, () => console.log('little-diary: nasluchuje na ' + PORT + ', dane w ' + DATA_DIR));
 
 for (const sig of ['SIGTERM', 'SIGINT']) {
   process.on(sig, () => {

@@ -15,18 +15,18 @@ Architektura, model danych i decyzje projektowe są w README.md. Czytaj tylko se
 - Po zmianie: uruchom lokalnie, przetestuj i zrób commit. **Na produkcję wdrażaj dopiero po akceptacji użytkownika.** Pushuj na GitHub tylko na prośbę.
 - Apka tylko zapisuje fakty: żadnych podpowiedzi dawek ani ostrzeżeń medycznych (patrz README).
 - Zmiany schematu tylko addytywne (`CREATE TABLE IF NOT EXISTS`, nowe kolumny z wartością domyślną). Na telefonach są stare dane w `localStorage`, a na serwerze żywa baza.
-- Apka obsługuje kilkoro dzieci: `events`, `meds`, `symptoms` i `suggestions` mają klucz `child` (pierwsza osoba to `main`), lista osób siedzi w tabeli `children`. Nowe rodzaje zapisów też mają go dostać. Wybrana osoba to ustawienie urządzenia (`sen.ui`), nie synchronizujemy jej.
+- Apka obsługuje kilkoro dzieci: `events`, `meds`, `symptoms` i `suggestions` mają klucz `child` (pierwsza osoba to `main`), lista osób siedzi w tabeli `children`. Nowe rodzaje zapisów też mają go dostać. Wybrana osoba to ustawienie urządzenia (`little-diary.ui`), nie synchronizujemy jej.
 
 ## Uruchomienie lokalne
 
 Lokalny Node jest za stary na `node:sqlite`, więc apkę uruchamiamy w Dockerze. Dane trzymaj poza repo, np. w katalogu tymczasowym sesji:
 
 ```bash
-docker build -t sen:local . && docker run -d --name sen-local -p 8080:8080 -e APP_PASSWORD=test -e APP_SECRET=abc -v "<katalog-tymczasowy>:/data" sen:local
+docker build -t little-diary:local . && docker run -d --name little-diary-local -p 8080:8080 -e APP_PASSWORD=test -e APP_SECRET=abc -v "<katalog-tymczasowy>:/data" little-diary:local
 ```
 
-- **Zawsze port 8080 i kontener `sen-local`.** Nie zakładaj nowych portów ani równoległych instancji — pracujemy nad jedną rzeczą naraz i równoległe kontenery robią tylko bałagan. Jeśli `sen-local` już chodzi, zatrzymaj go (`docker rm -f sen-local`) i postaw na nowo.
-- Cookie ma flagę `Secure`, więc `curl` po http go nie odeśle. Przekaż token ręcznie: `-H "Cookie: sen_auth=..."`.
+- **Zawsze port 8080 i kontener `little-diary-local`.** Nie zakładaj nowych portów ani równoległych instancji — pracujemy nad jedną rzeczą naraz i równoległe kontenery robią tylko bałagan. Jeśli `little-diary-local` już chodzi, zatrzymaj go (`docker rm -f little-diary-local`) i postaw na nowo.
+- Cookie ma flagę `Secure`, więc `curl` po http go nie odeśle. Przekaż token ręcznie: `-H "Cookie: ld_auth=..."` (serwer przyjmuje też stare `sen_auth`).
 - `curl` z Git Bash psuje polskie znaki w `-d`. Teksty z polskimi znakami testuj przez przeglądarkę albo `fetch` w konsoli strony.
 - Gesty dotykowe testuj w przeglądarce z widokiem mobile, wysyłając syntetyczne `TouchEvent`.
 
@@ -37,8 +37,8 @@ Na serwerze nie ma gita: pliki są kopiowane przez `scp` do katalogu z README. H
 **Nie kopiuj `docker-compose.yml`.** Serwer ma własną kopię (bez portu na hoście, podpiętą do sieci reverse proxy); wersja z repozytorium jest samodzielna i nadpisanie nią odpięłoby apkę od proxy. Wdrażamy wyłącznie pliki kodu.
 
 1. Porównaj `sha1sum` plików na serwerze z ostatnim wdrożonym commitem, żeby niczego nie nadpisać w ciemno.
-2. Zrób kopię bazy w katalogu `data/` (w kontenerze nie ma `sqlite3`):
-   `docker exec sen node -e "...new DatabaseSync('/data/sen.db').exec(\"VACUUM INTO '/data/kopia-przed-<opis>-<RRRRMMDD-GGMMSS>.db'\")"`
+2. Zrób kopię bazy w katalogu `data/` (w kontenerze nie ma `sqlite3`). Nazwę pliku bazy weź z logu startowego (`little-diary: baza = ...`): nowe instalacje mają `little-diary.db`, a te starsze dalej chodzą na `sen.db` — serwer sam wybiera stary plik, gdy nowego nie ma. Nazwa kontenera na serwerze pochodzi z jego własnej kopii `docker-compose.yml`, więc dopóki nie zostanie zaktualizowana, w `docker exec` wpisuj `sen`, a nie `little-diary`:
+   `docker exec little-diary node -e "...new DatabaseSync('/data/<plik-bazy>').exec(\"VACUUM INTO '/data/kopia-przed-<opis>-<RRRRMMDD-GGMMSS>.db'\")"`
    Zostawiamy **3 najnowsze kopie**, starsze kasuj bez pytania:
    `cd data && ls -t kopia-przed-*.db | tail -n +4 | xargs -r rm -v`
 3. Skopiuj zmienione pliki i uruchom `docker compose up -d --build`. Potem sprawdź `docker logs`, status `healthy` i czy publiczny adres instancji serwuje nowy kod.

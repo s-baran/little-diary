@@ -1,7 +1,7 @@
 /* Cel service workera: apka ma się otworzyć i pokazać ostatni znany stan
    nawet bez zasięgu. Zapisy i tak kolejkuje app.js w localStorage. */
 
-const CACHE = 'sen-v2';
+const CACHE = 'little-diary-v3';
 const SHELL = ['./', './index.html', './app.js', './style.css', './manifest.webmanifest', './icon-192-v2.png', './icon-512-v2.png', './icon-180-v2.png'];
 
 self.addEventListener('install', (e) => {
@@ -56,7 +56,7 @@ self.addEventListener('fetch', (e) => {
    (push testowy), pokazujemy neutralny komunikat — nigdy treści sprzed
    godziny, bo „Floxal 8:00” wieczorem byłoby po prostu kłamstwem. */
 
-const NOTIF_TAG = 'sen-push';
+const NOTIF_TAG = 'little-diary-push';
 const NEUTRAL = { title: 'Dzienniczek', body: 'Powiadomienie z Dzienniczka.' };
 
 async function askServer() {

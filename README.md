@@ -62,8 +62,8 @@ the dose stream would mean scrolling a hundred rows.
 ## Quick start
 
 ```bash
-git clone <repository-url> sen
-cd sen
+git clone https://github.com/s-baran/little-diary.git
+cd little-diary
 cp .env.example .env     # fill in APP_PASSWORD and APP_SECRET
 docker compose up -d --build
 ```
@@ -82,7 +82,7 @@ curve, one doctor's note and one reminder schedule. It never copies anyone's rea
 generates everything from scratch, always relative to the moment you run it:
 
 ```bash
-docker compose run --rm -v "$PWD/tools:/app/tools" sen node tools/seed-demo.js
+docker compose run --rm -v "$PWD/tools:/app/tools" little-diary node tools/seed-demo.js
 ```
 
 (The `tools` directory is not part of the image, hence the bind mount.) The script refuses to
@@ -91,10 +91,10 @@ a built image and your own data directory:
 
 ```bash
 docker run --rm -v "$PWD/tools:/app/tools" -v "$PWD/data:/data" \
-  -e APP_PASSWORD=x -e APP_SECRET=x sen:latest node tools/seed-demo.js
+  -e APP_PASSWORD=x -e APP_SECRET=x little-diary:latest node tools/seed-demo.js
 ```
 
-To start over, stop the container and delete `data/sen.db`.
+To start over, stop the container and delete `data/little-diary.db`.
 
 ### Without compose
 
@@ -133,7 +133,7 @@ sideloading. An update is a deploy to the server, not a reinstall on every phone
 ## Architecture
 
 ```
-browser (PWA)  ──HTTPS──>  nginx  ──>  sen container  ──>  SQLite
+browser (PWA)  ──HTTPS──>  nginx  ──>  little-diary container  ──>  SQLite
   localStorage                           Node 24
   + service worker                    (no npm dependencies)
 ```
@@ -191,7 +191,7 @@ right, but **not all of them** — which is why the result is an ordinary, edita
 form. A genitive typed by hand stops following the name; a computed one keeps being recomputed.
 
 The list of people syncs like any other table. **The selected person does not** — that is a device
-setting in `sen.ui`, next to the hidden cards, so that each parent can be looking at a different
+setting in `little-diary.ui`, next to the hidden cards, so that each parent can be looking at a different
 child. Deleting a person is soft and leaves their entries alone; the last person cannot be deleted.
 
 The server returns the entries of **all** people and the client filters them (`allEvents()`,
@@ -315,7 +315,7 @@ is intercepted so that it does not trigger the button underneath.
 
 ### Settings
 
-Hiding cards lives in `localStorage` under a separate `sen.ui` key and is **not synced**. The fact
+Hiding cards lives in `localStorage` under a separate `little-diary.ui` key and is **not synced**. The fact
 that one parent does not use the "Sleep" card does not mean it should vanish from the other's
 phone. Hiding every card is blocked.
 
@@ -397,7 +397,7 @@ device.
 **A subscription is per device and per browser**, not per account. The browser binds it to the
 service worker installation, so turning notifications on on the phone does not turn them on on the
 laptop, and vice versa. That is why the state of the toggle in Settings is whatever
-`pushManager.getSubscription()` returns, and not anything from `sen.ui` or from sync; the server
+`pushManager.getSubscription()` returns, and not anything from `little-diary.ui` or from sync; the server
 keeps a list of device endpoints in `push_subs`, with no person key. Permission is requested only
 from a click on the toggle: without a user gesture browsers reject `requestPermission()`, and once
 permission has been denied it cannot be requested from code again — at which point the app says
@@ -516,15 +516,15 @@ app from the proxy.
 uses relative paths exclusively, so moving it to a subdomain needs no code change — just a new
 vhost.
 
-**Upstream through a variable in nginx.** A plain `proxy_pass http://sen:8080` means nginx **will
+**Upstream through a variable in nginx.** A plain `proxy_pass http://little-diary:8080` means nginx **will
 not start** while the container is stopped (`host not found in upstream`). Hence:
 
 ```nginx
-location ^~ /sen/ {
+location ^~ /dzienniczek/ {
     resolver 127.0.0.11 valid=10s ipv6=off;
-    set $sen_upstream http://sen:8080;
-    rewrite ^/sen/(.*)$ /$1 break;
-    proxy_pass $sen_upstream;
+    set $ld_upstream http://little-diary:8080;
+    rewrite ^/dzienniczek/(.*)$ /$1 break;
+    proxy_pass $ld_upstream;
 }
 ```
 
@@ -542,7 +542,7 @@ Without this, a deployed fix can fail to reach a phone for a day or more.
 The entire state is one SQLite file:
 
 ```bash
-sqlite3 data/sen.db ".backup backup.db"
+sqlite3 data/little-diary.db ".backup backup.db"
 ```
 
 There is **no** automatic backup — a deliberate decision.

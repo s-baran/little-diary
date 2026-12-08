@@ -15,10 +15,10 @@
 # stacka, zeby operacje na niej nie mogly ruszyc sasiednich kontenerow.
 
 services:
-  sen:
+  little-diary:
     build: .
-    image: sen:latest
-    container_name: sen
+    image: little-diary:latest
+    container_name: little-diary
     restart: unless-stopped
     environment:
       APP_PASSWORD: ${APP_PASSWORD:?ustaw APP_PASSWORD w .env}
@@ -26,7 +26,7 @@ services:
       APP_TZ: ${APP_TZ:-Europe/Warsaw}
       TZ: ${APP_TZ:-Europe/Warsaw}
       # Publiczny adres instancji - pole `sub` naglowka VAPID.
-      APP_URL: ${APP_URL:-https://przyklad.pl/sen/}
+      APP_URL: ${APP_URL:-https://przyklad.pl/dzienniczek/}
     volumes:
       - ./data:/data
     # Bez mapowania portow na hosta - ruch wylacznie przez proxy.

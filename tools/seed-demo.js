@@ -8,12 +8,12 @@
    Uruchomienie (Node 24 z `node:sqlite`, więc w kontenerze; katalog
    `tools` nie jest w obrazie, dlatego podmontowujemy go z repozytorium):
 
-     docker compose run --rm -v "$PWD/tools:/app/tools" sen node tools/seed-demo.js
+     docker compose run --rm -v "$PWD/tools:/app/tools" little-diary node tools/seed-demo.js
 
    Albo bez compose, na gotowym obrazie i własnym katalogu danych:
 
      docker run --rm -v "$PWD/tools:/app/tools" -v "$PWD/data:/data" \
-       -e APP_PASSWORD=x -e APP_SECRET=x sen:latest node tools/seed-demo.js
+       -e APP_PASSWORD=x -e APP_SECRET=x little-diary:latest node tools/seed-demo.js
 
    Flagi:
      --force   nadpisz bazę, która już ma wpisy (domyślnie skrypt odmawia)
@@ -31,7 +31,15 @@ const path = require('node:path');
 const { DatabaseSync } = require('node:sqlite');
 
 const DATA_DIR = process.env.DATA_DIR || '/data';
-const DB_PATH = path.join(DATA_DIR, 'sen.db');
+/* Ten sam wybor pliku, co w `server.js`: nowa nazwa, a gdy jej nie ma,
+   a stary `sen.db` lezy w katalogu danych — siadamy na starym pliku.
+   Inaczej demo zasialoby pusta baze obok prawdziwej. */
+const DB_PATH = (() => {
+  const nowy = path.join(DATA_DIR, 'little-diary.db');
+  const stary = path.join(DATA_DIR, 'sen.db');
+  if (!fs.existsSync(nowy) && fs.existsSync(stary)) return stary;
+  return nowy;
+})();
 
 const args = process.argv.slice(2);
 const FORCE = args.includes('--force');

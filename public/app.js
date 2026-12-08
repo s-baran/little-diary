@@ -19,7 +19,8 @@
    w pokoju bez zasięgu i dosynchronizuje się później.
    ------------------------------------------------------------------ */
 
-const KEY = 'sen.v1';
+const KEY = 'little-diary.v1';
+const KEY_OLD = 'sen.v1';
 const MIN = 60 * 1000;
 const HOUR = 60 * MIN;
 const DAY = 24 * HOUR;
@@ -80,7 +81,7 @@ function save() {
 // ---------- osoby ----------
 
 /* Wpisy snu, lekow i objawow naleza do jednej osoby. Wybor osoby jest
-   USTAWIENIEM URZADZENIA (klucz `sen.ui`, tak jak ukrywanie kart) - tata
+   USTAWIENIEM URZADZENIA (klucz `little-diary.ui`, tak jak ukrywanie kart) - tata
    moze patrzec na jedno dziecko, mama na drugie. Sama lista osob jest
    juz synchronizowana jak kazda inna tabela: ma `rev` i miekkie usuwanie.
 
@@ -95,7 +96,7 @@ const allKids = () =>
     .filter((k) => !k.deleted)
     .sort((a, b) => (a.pos || 0) - (b.pos || 0) || (a.id < b.id ? -1 : 1));
 
-// Zapisane w `sen.ui` id moze juz nie istniec (osobe usunieto na drugim
+// Zapisane w `little-diary.ui` id moze juz nie istniec (osobe usunieto na drugim
 // telefonie) - wtedy spadamy na pierwsza z listy.
 function curChildId() {
   const kids = allKids();
@@ -2113,7 +2114,8 @@ function deleteEditor() {
    CHILD trafia do każdego żądania, a gdy dojdzie drugie dziecko, wystarczy
    go tu przełączać. Lokalna kopia i kolejka `ops` działają jak przy
    wpisach: dopisanie nazwy bez zasięgu poleci na serwer później. */
-const SUGG_PREFIX = 'sen.sugg.';
+const SUGG_PREFIX = 'little-diary.sugg.';
+const SUGG_PREFIX_OLD = 'sen.sugg.';
 const CHIPS_SHOWN = 12;
 const suggKey = (child) => SUGG_PREFIX + child;
 
@@ -3573,7 +3575,7 @@ function deleteKid() {
   const label = kid.name || 'bez imienia';
   if (!confirm('Usunąć osobę „' + label + '”? Jej wpisy zostają w bazie, ale znikną z apki.')) return;
   commitKid({ ...kid, deleted: true });
-  // Ukrycia usunietej osoby sa juz nikomu niepotrzebne — `sen.ui` nie ma puchnac.
+  // Ukrycia usunietej osoby sa juz nikomu niepotrzebne — `little-diary.ui` nie ma puchnac.
   if (ui.child === kid.id) ui.child = null;
   delete ui.hiddenTabsByChild[kid.id];
   saveUi();
@@ -3993,7 +3995,8 @@ const VIEWS = ['today', 'meds', 'sick'];
 
 /* Celowo osobny klucz i ZERO synchronizacji: to, że jedno z rodziców
    nie używa karty „Sen”, nie znaczy, że ma zniknąć drugiemu z telefonu. */
-const UI_KEY = 'sen.ui';
+const UI_KEY = 'little-diary.ui';
+const UI_KEY_OLD = 'sen.ui';
 const TAB_LABELS = {
   today: 'Sen',
   meds: 'Leki',
@@ -4004,7 +4007,7 @@ const TAB_LABELS = {
 
 /* Ukryte karty sa per osoba, bo „Przebieg Choroby” ma sens glownie dla
    tego dziecka, ktore wlasnie choruje — ale dalej per urzadzenie, wiec
-   mapa siedzi w `sen.ui`, a nie w synchronizowanej bazie.
+   mapa siedzi w `little-diary.ui`, a nie w synchronizowanej bazie.
    `hiddenTabs` to osierocony, globalny format z poprzedniej wersji;
    trzymamy go w `hiddenTabsToMigrate` do czasu, gdy znana bedzie lista
    osob (patrz `migrateHiddenTabs`). */
@@ -4101,7 +4104,7 @@ const visibleTabs = () => VIEWS.filter((v) => !curHiddenTabs().includes(v));
 const hiddenMedsFor = (childId) => ui.hiddenMedsByChild[childId] || {};
 
 /* Ukrycie wygasa samo: wystarczy jedno podanie nowsze niz moment ukrycia.
-   Dlatego nie kasujemy wpisu z `sen.ui` — zostaje, ale przestaje dzialac. */
+   Dlatego nie kasujemy wpisu z `little-diary.ui` — zostaje, ale przestaje dzialac. */
 function medTileHidden(key) {
   const at = hiddenMedsFor(curChildId())[key];
   if (!Number.isFinite(at)) return false;
@@ -4212,9 +4215,12 @@ function toggleTab(view, visible) {
 
 async function logout() {
   try { await fetch('api/logout', { method: 'POST' }); } catch {}
+  // Kasujemy klucze w obu nazwach — stare zostaly po poprzedniej nazwie
+  // projektu i bez tego wylogowanie zostawialoby dane na urzadzeniu.
   localStorage.removeItem(KEY);
+  localStorage.removeItem(KEY_OLD);
   for (const k of Object.keys(localStorage)) {
-    if (k.startsWith(SUGG_PREFIX)) localStorage.removeItem(k);
+    if (k.startsWith(SUGG_PREFIX) || k.startsWith(SUGG_PREFIX_OLD)) localStorage.removeItem(k);
   }
   location.reload();
 }
@@ -4510,7 +4516,7 @@ window.addEventListener('online', sync);
 
 /* Subskrypcja push jest własnością TEJ przeglądarki na TYM urządzeniu —
    przeglądarka wiąże ją z instalacją service workera, a nie z kontem.
-   Dlatego nic z tego nie idzie do `sen.ui` ani do synchronizacji: stanem
+   Dlatego nic z tego nie idzie do `little-diary.ui` ani do synchronizacji: stanem
    jest to, co zwróci `pushManager.getSubscription()`, a serwer trzyma
    listę adresów urządzeń. Włączenie na telefonie nie włącza na laptopie.
 
@@ -4693,8 +4699,37 @@ async function sendTestPush() {
 $('pushToggle').addEventListener('change', (ev) => togglePush(ev.target.checked));
 $('pushTest').addEventListener('click', sendTestPush);
 
+// ---------- przeniesienie kluczy ze starej nazwy projektu ----------
+
+/* Projekt nazywal sie `sen`, wiec klucze w `localStorage` mialy prefiks
+   `sen.`. Nowe maja `little-diary.`. Na telefonach, ktore chodza od
+   miesiecy, nie mozemy zgubic ani cache'u, ani ustawien urzadzenia:
+   gdy nowego klucza nie ma, a stary jest — przepisujemy zawartosc pod
+   nowa nazwe. Starego NIE kasujemy, zeby mozna bylo wrocic do poprzedniej
+   wersji apki bez utraty ustawien. */
+function migrateStorageKeys() {
+  const przepisz = (stary, nowy) => {
+    try {
+      if (localStorage.getItem(nowy) !== null) return;
+      const raw = localStorage.getItem(stary);
+      if (raw === null) return;
+      localStorage.setItem(nowy, raw);
+    } catch {}
+  };
+  przepisz(KEY_OLD, KEY);
+  przepisz(UI_KEY_OLD, UI_KEY);
+  try {
+    for (const k of Object.keys(localStorage)) {
+      if (k.startsWith(SUGG_PREFIX_OLD)) {
+        przepisz(k, SUGG_PREFIX + k.slice(SUGG_PREFIX_OLD.length));
+      }
+    }
+  } catch {}
+}
+
 // ---------- start ----------
 
+migrateStorageKeys();
 load();
 loadUi();
 migrateHiddenTabs();
