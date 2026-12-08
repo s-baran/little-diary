@@ -1,3 +1,11 @@
+/* Dzienniczek - service worker caching the app shell for offline use.
+   Copyright (C) 2026 Szymon Baran
+
+   This program is free software: you can redistribute it and/or modify it
+   under the terms of the GNU Affero General Public License as published by
+   the Free Software Foundation, either version 3 of the License, or (at your
+   option) any later version. See <https://www.gnu.org/licenses/>. */
+
 /* Cel service workera: apka ma się otworzyć i pokazać ostatni znany stan
    nawet bez zasięgu. Zapisy i tak kolejkuje app.js w localStorage. */
 

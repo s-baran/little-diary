@@ -532,4 +532,14 @@ są opisane w tym README; commity niosą linie `Co-Authored-By`.
 
 ## Licencja
 
-MIT — patrz [LICENSE](LICENSE).
+AGPL-3.0 — patrz [LICENSE](LICENSE).
+
+Po ludzku: wolno używać apki, zaglądać jej do środka, zmieniać ją i rozpowszechniać dalej.
+Jedyny realny warunek jest taki, że kod ma zostać otwarty. Jeśli uruchomisz zmodyfikowaną wersję
+jako usługę, z której ludzie korzystają przez sieć, musisz udostępnić tym użytkownikom kod
+źródłowy **swojej** wersji, na tej samej licencji. Ten warunek sieciowy to sedno AGPL i różnica
+wobec zwykłego GPL, gdzie kod należy się tylko tym, komu wydajesz sam program. Dlatego w samej
+apce, w Ustawieniach, jest odnośnik „Kod źródłowy” prowadzący do tego repozytorium.
+
+Prawa autorskie należą do autora (Szymon Baran), więc może on udzielać osobnych licencji
+komercyjnych na życzenie — napisz, jeśli AGPL nie pasuje do tego, co planujesz.

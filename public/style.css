@@ -1278,6 +1278,10 @@ body.sleeping .toggle { background: var(--awake-fill); }
 }
 
 .hint { margin: -4px 0 12px; font-size: 12px; color: var(--muted); }
+/* Odnośnik do kodu źródłowego (AGPL §13) ma być widoczny, ale nie krzyczeć:
+   stonowana barwa `--muted` zamiast domyślnego niebieskiego linku. */
+.src-link { margin: 4px 0 0; }
+.src-link a { color: var(--muted); }
 #clockWhen { margin: 10px 0 0; font-size: 14px; text-align: center; }
 .err { min-height: 18px; margin: 8px 0 0; font-size: 13px; color: var(--danger); }
 

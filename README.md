@@ -556,4 +556,14 @@ trailers.
 
 ## License
 
-MIT — see [LICENSE](LICENSE).
+AGPL-3.0 — see [LICENSE](LICENSE).
+
+In plain words: you may use the app, study it, change it and pass it on. The one real condition
+is that the source stays open. If you run a modified version as a service other people reach
+over a network, you have to make the source code of **your** version available to those users,
+under the same license. That network clause is the point of the AGPL and the difference from the
+plain GPL, where you only owe the source to people you hand the program to. For that reason the
+app itself carries a "Kod źródłowy" link to this repository in Settings.
+
+The copyright belongs to the author (Szymon Baran), so he is free to grant separate commercial
+licenses on request — ask if the AGPL does not fit what you have in mind.
