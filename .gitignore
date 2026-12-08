@@ -1,6 +1,10 @@
 # Sekrety — hasło i klucz HMAC
 .env
 
+# Dane wdrożeniowe tej konkretnej instalacji (host, ścieżki, adres).
+# Repozytorium jest publiczne — ten plik nigdy nie może do niego trafić.
+CLAUDE.local.md
+
 # Baza SQLite (WAL + shm)
 data/
 *.db

@@ -32,7 +32,9 @@ docker build -t little-diary:local . && docker run -d --name little-diary-local 
 
 ## Wdrożenie (tylko po akceptacji)
 
-Na serwerze nie ma gita: pliki są kopiowane przez `scp` do katalogu z README. Host SSH ma alias w lokalnym `~/.ssh/config`. Jeśli go nie znasz, zapytaj użytkownika.
+Na serwerze nie ma gita: pliki są kopiowane przez `scp` do katalogu z README. Host SSH ma alias w lokalnym `~/.ssh/config`.
+
+**Konkrety tej instalacji — alias hosta, ścieżka, nazwa kontenera, adres, pułapki — są w `CLAUDE.local.md`**, pliku poza repozytorium (jest w `.gitignore`, bo repo jest publiczne). Zacznij od niego. Jeśli go nie ma, zapytaj użytkownika zamiast zgadywać.
 
 **Nie kopiuj `docker-compose.yml`.** Serwer ma własną kopię (bez portu na hoście, podpiętą do sieci reverse proxy); wersja z repozytorium jest samodzielna i nadpisanie nią odpięłoby apkę od proxy. Wdrażamy wyłącznie pliki kodu.
 
