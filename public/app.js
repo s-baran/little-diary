@@ -535,8 +535,8 @@ function medColorOfKey(key) {
 
 /* ------------------------------------------------------------------
    Notatka to zapis tego, co zalecił lekarz („2×1, 5 ml do oka”) —
-   NIE podpowiedź apki. Należy do pary (osoba, lek): Floxal pierwszego dziecka ma
-   inną notatkę niż Floxal drugiego dziecka. Jedna notatka na lek,
+   NIE podpowiedź apki. Należy do pary (osoba, lek): Floxal pierwszego
+   dziecka ma inną notatkę niż Floxal drugiego. Jedna notatka na lek,
    edytowalna, bez historii wersji.
 
    `id` jest WYLICZANY z pary, a nie losowany — dokładnie tak samo jak na

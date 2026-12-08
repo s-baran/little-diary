@@ -1,6 +1,13 @@
-# Osobny projekt compose ("sen") — celowo NIE dopisany do /srv/inny-projekt/docker-compose.yml,
-# żeby żadna operacja na tej apce nie mogła ruszyć kontenera sqlserver.
-# Podpina się tylko do istniejącej sieci, żeby nginx-proxy widział go po nazwie.
+# Osobny projekt compose ("sen") - wariant samodzielny, do uruchomienia
+# u kogokolwiek: `docker compose up -d --build` i apka stoi na
+# http://localhost:8080/.
+#
+# WAZNE PRZY WDROZENIU ZA REVERSE PROXY: instancja wystawiona w internecie
+# ma WLASNA, lokalna kopie tego pliku (bez portu na hoscie, podpieta do
+# sieci proxy) i wdrozenie przez kopiowanie plikow NIGDY jej nie nadpisuje.
+# Skopiowanie tej samodzielnej wersji na taki serwer odpieloby apke od
+# reverse proxy. Wzor wariantu za proxy lezy w
+# `docker-compose.proxy.example.yml`.
 
 services:
   sen:
@@ -11,22 +18,20 @@ services:
     environment:
       APP_PASSWORD: ${APP_PASSWORD:?ustaw APP_PASSWORD w .env}
       APP_SECRET: ${APP_SECRET:?ustaw APP_SECRET w .env}
-      TZ: Europe/Warsaw
+      # Strefa czasowa harmonogramu przypomnien o dawce (i logow kontenera).
+      APP_TZ: ${APP_TZ:-Europe/Warsaw}
+      TZ: ${APP_TZ:-Europe/Warsaw}
+      # Adres tej instancji - idzie w pole `sub` naglowka VAPID.
+      APP_URL: ${APP_URL:-}
     volumes:
       - ./data:/data
-    # Bez mapowania portów na hosta — ruch wyłącznie przez nginx-proxy.
-    expose:
-      - "8080"
-    networks:
-      - example
+    # Port publikowany na hoscie, zeby apka dzialala zaraz po `up`.
+    # APP_PORT pozwala przestawic port hosta bez zmiany tego pliku.
+    ports:
+      - "${APP_PORT:-8080}:8080"
     mem_limit: 192m
     logging:
       driver: json-file
       options:
         max-size: "5m"
         max-file: "3"
-
-networks:
-  example:
-    external: true
-    name: mssql_example-network

@@ -1,0 +1,48 @@
+# PRZYKLAD (nie jest uzywany przez `docker compose up` w tym katalogu):
+# wariant wdrozenia za reverse proxy, np. nginx chodzacy w kontenerze.
+# Apka nie wystawia portu na hoscie - ruch wchodzi wylacznie przez proxy,
+# ktore widzi kontener po nazwie w wspolnej sieci Dockera.
+#
+# Jak uzyc: skopiuj ten plik NA SERWERZE jako `docker-compose.yml`,
+# podmien placeholdery (`moja-siec-proxy`) na wlasne nazwy i dopisz vhost
+# w proxy.
+#
+# WAZNE: taka kopia zyje tylko na serwerze. Wdrozenie kopiuje kod apki,
+# ale `docker-compose.yml` zostawia w spokoju - nadpisanie go samodzielna
+# wersja z repozytorium odpieloby apke od reverse proxy.
+#
+# Apka celowo stoi jako OSOBNY projekt compose, nie dopisany do innego
+# stacka, zeby operacje na niej nie mogly ruszyc sasiednich kontenerow.
+
+services:
+  sen:
+    build: .
+    image: sen:latest
+    container_name: sen
+    restart: unless-stopped
+    environment:
+      APP_PASSWORD: ${APP_PASSWORD:?ustaw APP_PASSWORD w .env}
+      APP_SECRET: ${APP_SECRET:?ustaw APP_SECRET w .env}
+      APP_TZ: ${APP_TZ:-Europe/Warsaw}
+      TZ: ${APP_TZ:-Europe/Warsaw}
+      # Publiczny adres instancji - pole `sub` naglowka VAPID.
+      APP_URL: ${APP_URL:-https://przyklad.pl/sen/}
+    volumes:
+      - ./data:/data
+    # Bez mapowania portow na hosta - ruch wylacznie przez proxy.
+    expose:
+      - "8080"
+    networks:
+      - proxy
+    mem_limit: 192m
+    logging:
+      driver: json-file
+      options:
+        max-size: "5m"
+        max-file: "3"
+
+networks:
+  proxy:
+    external: true
+    # Nazwa istniejacej sieci, w ktorej chodzi reverse proxy.
+    name: moja-siec-proxy

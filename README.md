@@ -124,7 +124,7 @@ Endpoint logowania ma limit 10 nieudanych prób na IP w 10 minut — to on, a ni
 
 Serwer umie obudzić przeglądarkę, a service worker pokazuje z tego powiadomienie. Na tym fundamencie stoją **przypomnienia o dawce** (osobna sekcja niżej).
 
-**VAPID bez biblioteki.** Apka ma zero zależności npm, a VAPID to w całości JWT podpisany ES256 na krzywej P-256, czyli `node:crypto` i dwie linijki base64url — `web-push` nie wniósłby tu nic poza zależnością. Do każdego żądania idzie nagłówek `Authorization: vapid t=<JWT>, k=<klucz publiczny>`; `aud` to origin endpointu subskrypcji, `exp` jest 12 h do przodu (limit specyfikacji to 24 h), a `sub` to **adres apki `https://example.com/sen/`, a nie e-mail** — usługa push dostaje ten nagłówek przy każdym powiadomieniu i adres rodzica nie ma czego tam szukać.
+**VAPID bez biblioteki.** Apka ma zero zależności npm, a VAPID to w całości JWT podpisany ES256 na krzywej P-256, czyli `node:crypto` i dwie linijki base64url — `web-push` nie wniósłby tu nic poza zależnością. Do każdego żądania idzie nagłówek `Authorization: vapid t=<JWT>, k=<klucz publiczny>`; `aud` to origin endpointu subskrypcji, `exp` jest 12 h do przodu (limit specyfikacji to 24 h), a `sub` to **adres instancji apki, a nie e-mail** — usługa push dostaje ten nagłówek przy każdym powiadomieniu i adres rodzica nie ma czego tam szukać. Adres bierze się ze zmiennej `APP_URL`; gdy jej nie ma, serwer wstawia adres repozytorium projektu — specyfikacja wymaga tu jedynie poprawnego `https:` albo `mailto:` URI, więc push działa, tylko nie wskazuje na konkretną instalację.
 
 Jedna pułapka warta zapamiętania: `crypto.sign` dla ECDSA domyślnie zwraca podpis w **DER** (~71 bajtów), a JWS wymaga postaci surowej `r||s` (64 bajty). Bez `dsaEncoding: 'ieee-p1363'` podpis jest matematycznie poprawny, ale FCM odrzuca go z `403 invalid JWT provided` — i nie widać tego nigdzie poza logiem serwera.
 
@@ -179,7 +179,7 @@ cp .env.example .env    # uzupełnij APP_PASSWORD i APP_SECRET
 docker compose up -d --build
 ```
 
-Domyślnie kontener nie wystawia portu na hosta (ruch idzie przez nginx). Do testów lokalnych:
+Compose publikuje port **8080** na hoście, więc apka jest od razu na `http://localhost:8080/`. Inny port ustawia `APP_PORT` w `.env`. Bez compose:
 
 ```bash
 docker run --rm -p 8080:8080 -e APP_PASSWORD=test -e APP_SECRET=abc $(docker build -q .)
@@ -195,11 +195,13 @@ node tools/gen-icons.js
 
 ## Wdrożenie
 
-Stoi pod `example.com/sen/` jako **osobny projekt compose** w `/srv/sen/`, celowo nie dopisany do istniejącego stacka — żeby operacje na tej apce nie mogły dotknąć sąsiednich kontenerów. Podpina się jedynie do istniejącej sieci Dockera, by nginx widział ją po nazwie.
+Apka stoi jako **osobny projekt compose**, celowo nie dopisany do żadnego istniejącego stacka — żeby operacje na niej nie mogły dotknąć sąsiednich kontenerów. Na serwerze wystawionym w internecie siedzi za reverse proxy (np. nginx w kontenerze): nie publikuje portu na hoście, a podpina się tylko do istniejącej sieci Dockera, by proxy widziało ją po nazwie.
 
 ```bash
 docker compose up -d --build
 ```
+
+**`docker-compose.yml` z repozytorium jest wersją samodzielną** (port 8080 na hoście, bez zewnętrznej sieci), żeby `docker compose up` działał u każdego po świeżym klonie. Instancja za proxy trzyma **własną, lokalną kopię** tego pliku i wdrożenie — kopiowanie plików kodu — **nigdy jej nie nadpisuje**; skopiowanie tam wersji z repozytorium odpięłoby apkę od reverse proxy. Wzór wariantu za proxy, z placeholderami nazw sieci, leży w `docker-compose.proxy.example.yml`.
 
 ### Dwie pułapki, które warto znać
 

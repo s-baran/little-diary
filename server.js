@@ -724,8 +724,13 @@ const vapid = (() => {
 
 /* `sub` to adres apki, a NIE e-mail. Usluga push (Google, Mozilla) dostaje
    go przy kazdym powiadomieniu, a adres uzytkownika nie ma czego tam
-   szukac - specyfikacja dopuszcza i https:, i mailto:. */
-const VAPID_SUB = 'https://example.com/sen/';
+   szukac - specyfikacja dopuszcza i https:, i mailto:.
+
+   Domyslna wartosc wskazuje na repozytorium projektu: jest poprawnym
+   https: URI w rozumieniu specyfikacji VAPID i nie wskazuje na zadna
+   konkretna instancje. Wdrazajacy powinien ustawic APP_URL na adres
+   swojej apki (np. https://przyklad.pl/sen/). */
+const VAPID_SUB = (process.env.APP_URL || '').trim() || 'https://github.com/s-baran/Sen';
 const VAPID_TTL_S = 12 * 3600;   // `exp` nie moze byc dalej niz 24 h
 
 /* Naglowek: `Authorization: vapid t=<JWT>, k=<klucz publiczny>`.
@@ -880,7 +885,30 @@ const FIRES_KEEP_DAYS = 7;
      drugi przebieg `tzStamp` ustawia sie na przesuniecie PO zmianie, wiec
      bierzemy drugie wystapienie (02:30 -> 01:30 UTC), a znacznik dnia
      pilnuje, zeby to pierwsze nie zadzwonilo osobno. */
-const APP_TZ = 'Europe/Warsaw';
+/* Strefa czasowa harmonogramu bierze sie z APP_TZ; domyslnie zostaje
+   Europe/Warsaw, czyli zachowanie sprzed wprowadzenia zmiennej.
+
+   Nazwe strefy sprawdzamy TU, przy starcie: bledny wpis konczy sie
+   glosnym ostrzezeniem w logu i odwrotem do domyslnej. Gdybysmy go nie
+   sprawdzili, `Intl.DateTimeFormat` rzucilby wyjatkiem dopiero w chwili
+   liczenia przypomnienia - czyli w tle, po godzinach, bez sladu. */
+const APP_TZ_DEFAULT = 'Europe/Warsaw';
+
+function pickTimeZone(want) {
+  const name = (want || '').trim();
+  if (!name) return APP_TZ_DEFAULT;
+  try {
+    // Nieznana nazwa strefy rzuca RangeError - to caly test.
+    new Intl.DateTimeFormat('en-GB', { timeZone: name });
+    return name;
+  } catch {
+    console.error('APP_TZ: nieznana strefa czasowa "' + name + '" - uzywam ' + APP_TZ_DEFAULT);
+    return APP_TZ_DEFAULT;
+  }
+}
+
+const APP_TZ = pickTimeZone(process.env.APP_TZ);
+console.log('strefa czasowa harmonogramu: ' + APP_TZ);
 
 const tzFmt = new Intl.DateTimeFormat('en-GB', {
   timeZone: APP_TZ,

@@ -34,9 +34,11 @@ docker build -t sen:local . && docker run -d --name sen-local -p 8080:8080 -e AP
 
 Na serwerze nie ma gita: pliki są kopiowane przez `scp` do katalogu z README. Host SSH ma alias w lokalnym `~/.ssh/config`. Jeśli go nie znasz, zapytaj użytkownika.
 
+**Nie kopiuj `docker-compose.yml`.** Serwer ma własną kopię (bez portu na hoście, podpiętą do sieci reverse proxy); wersja z repozytorium jest samodzielna i nadpisanie nią odpięłoby apkę od proxy. Wdrażamy wyłącznie pliki kodu.
+
 1. Porównaj `sha1sum` plików na serwerze z ostatnim wdrożonym commitem, żeby niczego nie nadpisać w ciemno.
 2. Zrób kopię bazy w katalogu `data/` (w kontenerze nie ma `sqlite3`):
    `docker exec sen node -e "...new DatabaseSync('/data/sen.db').exec(\"VACUUM INTO '/data/kopia-przed-<opis>-<RRRRMMDD-GGMMSS>.db'\")"`
    Zostawiamy **3 najnowsze kopie**, starsze kasuj bez pytania:
    `cd data && ls -t kopia-przed-*.db | tail -n +4 | xargs -r rm -v`
-3. Skopiuj zmienione pliki i uruchom `docker compose up -d --build`. Potem sprawdź `docker logs`, status `healthy` i czy https://example.com/sen/ serwuje nowy kod.
+3. Skopiuj zmienione pliki i uruchom `docker compose up -d --build`. Potem sprawdź `docker logs`, status `healthy` i czy publiczny adres instancji serwuje nowy kod.
