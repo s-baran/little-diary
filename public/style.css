@@ -476,6 +476,39 @@ body.sleeping .toggle { background: var(--awake-fill); }
 
 /* ---------- leki ---------- */
 
+/* Informacja o stanie powiadomień, nie alarm i nie błąd użytkownika —
+   dlatego świadomie BEZ `--danger` (ta barwa znaczy tu „kasowanie”
+   i „temperatura”). Stonowany `--awake`: widać go nad kafelkami, ale
+   w nocy nie świeci w oczy. Cały pasek jest klikalny i otwiera
+   Ustawienia, więc nie wygląda jak zwykły akapit. */
+.push-warn {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  margin: 18px 0 0;
+  padding: 12px 14px;
+  text-align: left;
+  font-size: 14px;
+  line-height: 1.35;
+  color: var(--text);
+  background: rgba(240, 176, 114, .09);
+  border: 1px solid rgba(240, 176, 114, .38);
+  border-radius: var(--radius);
+}
+
+.push-warn:active { background: rgba(240, 176, 114, .18); }
+
+.push-warn-text { flex: 1 1 auto; }
+
+.push-warn-cta {
+  flex: 0 0 auto;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--awake);
+  white-space: nowrap;
+}
+
 .meds-buttons {
   display: grid;
   grid-template-columns: 1fr 1fr;

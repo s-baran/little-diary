@@ -90,6 +90,15 @@
       <p class="hero-since" id="medSince">Brak podanych leków</p>
     </div>
 
+    <!-- Przypomnienia są ustawione, a na TYM urządzeniu powiadomienia nie
+         działają, choć kiedyś działały. Treść jest statyczna, żeby nie
+         migała przy renderze — app.js tylko zdejmuje `hidden`. Póki jest
+         ukryte, nie zajmuje miejsca i nie rozpycha układu. -->
+    <button type="button" class="push-warn hidden" id="medPushWarn">
+      <span class="push-warn-text">Przypomnienia nie zadzwonią na tym urządzeniu — powiadomienia są wyłączone.</span>
+      <span class="push-warn-cta">Ustawienia</span>
+    </button>
+
     <!-- Kafelki buduje app.js: liczba wlasnych lekow zalezy od historii. -->
     <div class="meds-buttons" id="medButtons"></div>
 

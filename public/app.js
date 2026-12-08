@@ -685,6 +685,19 @@ function removeMedReminderTime(key, time) {
   saveMedReminder(key, times, cur.enabled, times.length ? 'Usunięto ' + time : 'Usunięto przypomnienia');
 }
 
+/* Czy bieżąca osoba ma w ogóle co dzwonić: włączony, nieusunięty
+   harmonogram z przynajmniej jedną godziną. Harmonogramy SĄ
+   synchronizowane, więc to pytanie o dane, a nie o to urządzenie —
+   stan powiadomień sprawdza osobno `pushHere`. */
+function anyMedReminderOn() {
+  const child = curChildId();
+  return Object.values(state.medReminders).some((r) => r
+    && !r.deleted
+    && r.enabled
+    && (r.child || 'main') === child
+    && normalizeTimes(r.times).length > 0);
+}
+
 function toggleMedReminder(key, on) {
   const cur = medReminderOf(key);
   if (!cur) return;
@@ -1473,6 +1486,22 @@ function renderMedTiles(now) {
   }
 }
 
+/* Ostrzeżenie nad kafelkami: „godziny są ustawione, ale na tym urządzeniu
+   nic nie zadzwoni”. Trzy warunki naraz, bo inaczej funkcja szkodzi:
+   1. bieżąca osoba ma włączone przypomnienia (jest o czym mówić),
+   2. tu powiadomienia nie działają (`pushHere` — gotowa flaga, bo
+      `getSubscription()` jest asynchroniczne, a render leci co minutę),
+   3. to urządzenie kiedyś je miało (`ui.pushWasOn`) — bez tego pasek
+      wisiałby na stałe na komputerze, na którym nikt ich nie chciał.
+   Komunikat mówi WYŁĄCZNIE o stanie powiadomień: żadnych treści
+   medycznych, bo apka tylko zapisuje fakty. */
+function renderMedPushWarn() {
+  const el = $('medPushWarn');
+  if (!el) return;
+  const pokaz = pushChecked && !pushHere && ui.pushWasOn && anyMedReminderOn();
+  el.classList.toggle('hidden', !pokaz);
+}
+
 function renderMeds() {
   const now = Date.now();
   const last = lastMed();
@@ -1498,6 +1527,7 @@ function renderMeds() {
     $('medSince').textContent = 'Nic jeszcze nie podano';
   }
 
+  renderMedPushWarn();
   renderMedTiles(now);
 
   /* Liczba na przycisku mówi, czego się spodziewać po drugiej stronie —
@@ -4030,7 +4060,15 @@ const TAB_LABELS = {
    drugim telefonie: przyjdzie synchronizacja, podanie bedzie nowsze niz
    ukrycie i kafelek wroci sam, bez zadnej wymiany ustawien miedzy telefonami.
    Zadne podanie nie jest przy tym kasowane — ukryty jest wylacznie kafelek. */
-const defaultUi = () => ({ hiddenTabsByChild: {}, hiddenTabsToMigrate: null, hiddenMedsByChild: {}, child: null, hideMeds: false });
+/* `pushWasOn` to pamiec o tym, ze TO urzadzenie kiedys mialo dzialajaca
+   subskrypcje push. Jest ustawieniem urzadzenia dokladnie jak subskrypcja:
+   nie synchronizujemy go, bo na drugim telefonie nic nie znaczy.
+   Po co: zgoda na powiadomienia bywa cofana nie przez uzytkownika (Android
+   odbiera uprawnienia uspionym apkom, MIUI czysci je przy sprzataniu),
+   przegladarka uniewaznia wtedy subskrypcje, a cisza wyglada tak samo jak
+   „nie bylo o czym przypominac”. Znacznik pozwala odrozniac „dzialalo
+   i przestalo” (ostrzegamy) od „nigdy tu tego nie chcialem” (milczymy). */
+const defaultUi = () => ({ hiddenTabsByChild: {}, hiddenTabsToMigrate: null, hiddenMedsByChild: {}, child: null, hideMeds: false, pushWasOn: false });
 
 let ui = defaultUi();
 
@@ -4053,6 +4091,8 @@ function loadUi() {
       if (typeof parsed.child === 'string' && parsed.child) ui.child = parsed.child;
       // Ukrycie leków na osi czasu zostaje globalne, dla całego urządzenia.
       ui.hideMeds = parsed.hideMeds === true;
+      // Czy to urządzenie kiedyś miało działającą subskrypcję push.
+      ui.pushWasOn = parsed.pushWasOn === true;
       const byChild = parsed.hiddenTabsByChild;
       if (byChild && typeof byChild === 'object' && !Array.isArray(byChild)) {
         for (const [id, list] of Object.entries(byChild)) {
@@ -4087,6 +4127,17 @@ function loadUi() {
 }
 
 const saveUi = () => { try { localStorage.setItem(UI_KEY, JSON.stringify(ui)); } catch {} };
+
+/* Znacznik stawiamy, ILEKROC widzimy aktywna subskrypcje — nie tylko przy
+   kliknieciu w przelacznik. Dzieki temu urzadzenia, ktore maja powiadomienia
+   wlaczone od dawna, dostana go same przy najblizszym uruchomieniu.
+   Czysci go WYLACZNIE swiadome wylaczenie przelacznika w Ustawieniach:
+   to decyzja uzytkownika, a nie awaria, wiec ostrzezenie ma nie wracac. */
+function setPushWasOn(on) {
+  if (ui.pushWasOn === on) return;
+  ui.pushWasOn = on;
+  saveUi();
+}
 
 /* Przepisuje stare, globalne ukrycia na kazda osobe istniejaca w chwili
    migracji — po aktualizacji nic nie ma sie samo odkryc ani schowac.
@@ -4457,6 +4508,9 @@ topbarEl.addEventListener('touchend', (ev) => {
 topbarEl.addEventListener('touchcancel', () => { kidSwipe = null; }, { passive: true });
 
 $('menuBtn').addEventListener('click', openMenu);
+// Jedno tapniecie z ostrzezenia wprost do Ustawien — zamiast slownej
+// instrukcji „wejdz w menu w prawym gornym rogu”.
+$('medPushWarn').addEventListener('click', openMenu);
 $('menuClose').addEventListener('click', closeMenu);
 $('menuSheet').addEventListener('click', (ev) => { if (ev.target.id === 'menuSheet') closeMenu(); });
 $('logoutBtn').addEventListener('click', logout);
@@ -4518,6 +4572,11 @@ document.addEventListener('visibilitychange', () => {
   resumeToast();
   sync();
   catchUpClocks();
+  /* Zgode mozna cofnac poza apka (ustawienia przegladarki, sprzatanie
+     uprawnien w systemie), a wtedy przegladarka uniewaznia subskrypcje
+     po cichu. Sprawdzamy to przy kazdym powrocie na karte — nie w
+     renderze, bo `getSubscription()` jest asynchroniczne. */
+  refreshPushHere();
 });
 window.addEventListener('online', sync);
 
@@ -4545,12 +4604,33 @@ let pushBusy = false;
    (synchroniczny, co minutę) czyta gotową flagę. */
 let pushHere = false;
 
+/* Dopoki pierwsze (asynchroniczne) sprawdzenie nie wrocilo, stan jest
+   NIEZNANY — a nie „wylaczone”. Bez tego ostrzezenie na karcie Leki
+   mrugneloby przy kazdym starcie na urzadzeniu, na ktorym powiadomienia
+   dzialaja: render leci przed odpowiedzia `getSubscription()`. */
+let pushChecked = false;
+
 async function refreshPushHere() {
-  const sub = await currentPushSub();
-  const next = !!sub;
-  if (next === pushHere) return;
-  pushHere = next;
-  if (medInfoKey) renderMedInfo();
+  if (!pushSupported() || Notification.permission !== 'granted') {
+    applyPushHere(false);
+    return;
+  }
+  applyPushHere(!!(await currentPushSub()));
+}
+
+/* Jedyne miejsce, w którym zmienia się `pushHere` — i jedyne, które stawia
+   znacznik „to urządzenie miało subskrypcję”. Dzięki temu każda ścieżka
+   (start, powrót na kartę, przełącznik w Ustawieniach) działa tak samo,
+   a ostrzeżenie na karcie Leki znika albo pojawia się od razu, bez
+   przeładowania strony. */
+function applyPushHere(on) {
+  pushChecked = true;
+  if (on) setPushWasOn(true);
+  if (on !== pushHere) {
+    pushHere = on;
+    if (medInfoKey) renderMedInfo();
+  }
+  renderMedPushWarn();
 }
 
 // Klucz publiczny VAPID przychodzi z serwera w base64url; `subscribe()`
@@ -4587,7 +4667,7 @@ async function renderPushState() {
     toggle.checked = false;
     toggle.disabled = true;
     test.disabled = true;
-    pushHere = false;
+    applyPushHere(false);
     state.textContent = 'Ta przeglądarka nie obsługuje powiadomień push.';
     return;
   }
@@ -4596,13 +4676,13 @@ async function renderPushState() {
     toggle.checked = false;
     toggle.disabled = true;
     test.disabled = true;
-    pushHere = false;
+    applyPushHere(false);
     state.textContent = 'Zablokowane w przeglądarce. Apka nie może poprosić o zgodę drugi raz — trzeba ją odblokować w ustawieniach przeglądarki dla tej strony (ikona obok adresu → Powiadomienia).';
     return;
   }
 
   const sub = await currentPushSub();
-  pushHere = !!sub;
+  applyPushHere(!!sub);
   toggle.disabled = pushBusy;
   toggle.checked = !!sub;
   test.disabled = !sub || pushBusy;
@@ -4665,15 +4745,27 @@ async function togglePush(on) {
   pushBusy = true;
   $('pushToggle').disabled = true;
   $('menuErr').textContent = '';
+  let wylaczone = false;
   try {
     if (on) await enablePush();
-    else await disablePush();
+    else {
+      await disablePush();
+      wylaczone = true;
+    }
   } catch (err) {
     $('menuErr').textContent = 'Nie udało się zmienić powiadomień.';
     console.error('push', err);
   } finally {
     pushBusy = false;
     await renderPushState();
+    /* Znacznik kasujemy DOPIERO po odświeżeniu stanu: `renderPushState`
+       stawia go z powrotem, ilekroć widzi subskrypcję, a tu liczy się
+       świadoma decyzja użytkownika — ostrzeżenie na karcie Leki ma po
+       niej nie wracać. */
+    if (wylaczone) {
+      setPushWasOn(false);
+      renderMedPushWarn();
+    }
   }
 }
 
