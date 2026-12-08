@@ -173,8 +173,12 @@ if (suma && FORCE) {
 const OLA = 'main';
 const KUBA = 'kuba';
 
+/* `INSERT OR REPLACE`, bo pusta osoba `main` zakładana przez serwer przy
+   starcie już w bazie siedzi — bezpiecznik wyżej świadomie jej nie liczy
+   jako danych, więc zwykły INSERT wywracałby się tu na kluczu głównym
+   przy zasiewie po pierwszym `docker compose up`. */
 const insChild = db.prepare(
-  'INSERT INTO children (id, name, gen, pos, deleted, rev) VALUES (?, ?, ?, ?, 0, ?)'
+  'INSERT OR REPLACE INTO children (id, name, gen, pos, deleted, rev) VALUES (?, ?, ?, ?, 0, ?)'
 );
 let childRev = 0;
 insChild.run(OLA, 'Ola', 'Oli', 0, ++childRev);
