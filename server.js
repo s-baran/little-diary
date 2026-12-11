@@ -26,6 +26,21 @@ if (!PASSWORD || !SECRET) {
   process.exit(1);
 }
 
+/* Opcjonalny adres zewnetrznego logowania (panel kont, Authelia itp.). Gdy
+   ustawiony, klient przy 401 i po wylogowaniu przechodzi tam zamiast
+   pokazywac ekran hasla. Przyjmujemy tylko sciezke lokalna (`/...`, ale nie
+   `//...`) albo URL https - nic innego nie trafi do `location.href`. */
+function pickLoginUrl(raw) {
+  const v = (raw || '').trim();
+  if (!v) return '';
+  if (v.startsWith('/') && !v.startsWith('//') && !v.startsWith('/\\')) return v;
+  if (/^https:\/\/[^\s]+$/i.test(v)) return v;
+  console.warn('little-diary: APP_LOGIN_URL ma zly format (dozwolone: /sciezka albo https://...) - ignoruje');
+  return '';
+}
+const LOGIN_URL = pickLoginUrl(process.env.APP_LOGIN_URL);
+if (LOGIN_URL) console.log('little-diary: logowanie zewnetrzne = ' + LOGIN_URL);
+
 fs.mkdirSync(DATA_DIR, { recursive: true });
 
 /* Projekt nazywal sie wczesniej `sen`, wiec baza lezala w `sen.db`. Nowa
@@ -1297,7 +1312,7 @@ const server = http.createServer(async (req, res) => {
   }
 
   if (urlPath === '/api/logout' && req.method === 'POST') {
-    return json(res, 200, { ok: true }, {
+    return json(res, 200, LOGIN_URL ? { ok: true, loginUrl: LOGIN_URL } : { ok: true }, {
       'Set-Cookie': [
         `${COOKIE_NAME}=; ${COOKIE_BASE}; Max-Age=0`,
         `${COOKIE_NAME_OLD}=; ${COOKIE_BASE}; Max-Age=0`,
@@ -1307,7 +1322,7 @@ const server = http.createServer(async (req, res) => {
 
   if (urlPath.startsWith('/api/')) {
     if (!tokenValid(authCookie(parseCookies(req.headers.cookie)))) {
-      return json(res, 401, { error: 'unauthorized' });
+      return json(res, 401, LOGIN_URL ? { error: 'unauthorized', loginUrl: LOGIN_URL } : { error: 'unauthorized' });
     }
 
     if (urlPath === '/api/sync' && req.method === 'POST') {

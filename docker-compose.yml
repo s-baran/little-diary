@@ -23,6 +23,8 @@ services:
       TZ: ${APP_TZ:-Europe/Warsaw}
       # Adres tej instancji - idzie w pole `sub` naglowka VAPID.
       APP_URL: ${APP_URL:-}
+      # Opcjonalne zewnetrzne logowanie - gdy puste, zwykly ekran hasla.
+      APP_LOGIN_URL: ${APP_LOGIN_URL:-}
     volumes:
       - ./data:/data
     # Port publikowany na hoscie, zeby apka dzialala zaraz po `up`.

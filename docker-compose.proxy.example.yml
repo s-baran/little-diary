@@ -27,6 +27,8 @@ services:
       TZ: ${APP_TZ:-Europe/Warsaw}
       # Publiczny adres instancji - pole `sub` naglowka VAPID.
       APP_URL: ${APP_URL:-https://przyklad.pl/dzienniczek/}
+      # Opcjonalne zewnetrzne logowanie - gdy puste, zwykly ekran hasla.
+      APP_LOGIN_URL: ${APP_LOGIN_URL:-}
     volumes:
       - ./data:/data
     # Bez mapowania portow na hosta - ruch wylacznie przez proxy.

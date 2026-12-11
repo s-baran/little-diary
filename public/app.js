@@ -800,6 +800,15 @@ async function sync() {
     });
 
     if (res.status === 401) {
+      // Gdy apka stoi za zewnętrznym logowaniem (APP_LOGIN_URL), serwer
+      // podaje jego adres i tam odsyłamy zamiast pokazywać ekran hasła.
+      // Lokalnych danych nie ruszamy — kolejka `pending` ma przetrwać.
+      let loginUrl = null;
+      try { loginUrl = (await res.json()).loginUrl; } catch {}
+      if (typeof loginUrl === 'string' && loginUrl) {
+        location.href = loginUrl;
+        return;
+      }
       showLogin();
       return;
     }
@@ -4274,7 +4283,13 @@ function toggleTab(view, visible) {
 }
 
 async function logout() {
-  try { await fetch('api/logout', { method: 'POST' }); } catch {}
+  // Przy zewnętrznym logowaniu (APP_LOGIN_URL) serwer zwraca jego adres —
+  // po wylogowaniu idziemy tam, a nie na nasz ekran hasła.
+  let loginUrl = null;
+  try {
+    const res = await fetch('api/logout', { method: 'POST' });
+    loginUrl = (await res.json()).loginUrl;
+  } catch {}
   // Kasujemy klucze w obu nazwach — stare zostaly po poprzedniej nazwie
   // projektu i bez tego wylogowanie zostawialoby dane na urzadzeniu.
   localStorage.removeItem(KEY);
@@ -4282,7 +4297,8 @@ async function logout() {
   for (const k of Object.keys(localStorage)) {
     if (k.startsWith(SUGG_PREFIX) || k.startsWith(SUGG_PREFIX_OLD)) localStorage.removeItem(k);
   }
-  location.reload();
+  if (typeof loginUrl === 'string' && loginUrl) location.href = loginUrl;
+  else location.reload();
 }
 
 /* Przesunięcie palcem zmienia kartę: w lewo — następna, w prawo —

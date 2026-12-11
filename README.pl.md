@@ -112,6 +112,7 @@ Cała siedzi w `.env` (kopia `.env.example`). `.env` nie trafia do repozytorium.
 | `APP_PORT` | `8080` | Port na hoście publikowany przez `docker-compose.yml`. Kontener zawsze nasłuchuje na 8080. |
 | `APP_URL` | adres repozytorium | Adres tej instancji. Idzie w pole `sub` nagłówka VAPID — patrz *Powiadomienia push*. Musi być poprawnym `https:` albo `mailto:` URI i świadomie nie jest e-mailem rodzica. |
 | `APP_TZ` | `Europe/Warsaw` | Strefa czasowa (IANA), w której liczone są godziny przypomnień o dawce. Nieznana nazwa daje ostrzeżenie w logu i odwrót do `Europe/Warsaw`, żeby harmonogram nie rozjechał się po cichu. |
+| `APP_LOGIN_URL` | puste | Opcjonalna zewnętrzna strona logowania (panel kont, Authelia…). Ścieżka zaczynająca się od `/` albo URL `https:`; cokolwiek innego daje ostrzeżenie w logu i jest ignorowane. Patrz *Uwierzytelnianie*. |
 
 Klucze VAPID (`VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`) są opcjonalne; bez nich serwer generuje parę
 raz i trzyma ją w bazie — patrz *Gdzie mieszka klucz prywatny*.
@@ -338,6 +339,11 @@ jest celowy: logowanie o 3 w nocy byłoby gorsze niż długo żyjący token na p
 
 Endpoint logowania ma limit 10 nieudanych prób na IP w 10 minut — to on, a nie długość hasła,
 realnie chroni przed zgadywaniem.
+
+`APP_LOGIN_URL` domyślnie jest puste. Gdy jest ustawione, apka zamiast ekranu hasła przekierowuje
+tam — przy każdej odpowiedzi 401 i po wylogowaniu (przy 401 niewysłane lokalne zmiany zostają).
+Adres musi wskazywać poza apkę, inaczej powstanie pętla. `APP_PASSWORD` dalej jest wymagane:
+zewnętrzna warstwa loguje się do apki zwykłym `/api/login`.
 
 ### Powiadomienia push
 
