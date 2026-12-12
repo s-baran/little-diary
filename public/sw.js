@@ -37,7 +37,10 @@ self.addEventListener('fetch', (e) => {
   e.respondWith(
     fetch(req)
       .then((res) => {
-        if (res && res.ok) {
+        // `no-store` to prośba serwera, żeby odpowiedzi nigdzie nie
+        // zapisywać (np. strony konta z adresami e-mail za reverse proxy).
+        const noStore = /no-store/i.test(res && res.headers.get('Cache-Control') || '');
+        if (res && res.ok && !noStore) {
           const copy = res.clone();
           caches.open(CACHE).then((c) => c.put(req, copy)).catch(() => {});
         }
