@@ -113,6 +113,7 @@ Cała siedzi w `.env` (kopia `.env.example`). `.env` nie trafia do repozytorium.
 | `APP_URL` | adres repozytorium | Adres tej instancji. Idzie w pole `sub` nagłówka VAPID — patrz *Powiadomienia push*. Musi być poprawnym `https:` albo `mailto:` URI i świadomie nie jest e-mailem rodzica. |
 | `APP_TZ` | `Europe/Warsaw` | Strefa czasowa (IANA), w której liczone są godziny przypomnień o dawce. Nieznana nazwa daje ostrzeżenie w logu i odwrót do `Europe/Warsaw`, żeby harmonogram nie rozjechał się po cichu. |
 | `APP_LOGIN_URL` | puste | Opcjonalna zewnętrzna strona logowania (panel kont, Authelia…). Ścieżka zaczynająca się od `/` albo URL `https:`; cokolwiek innego daje ostrzeżenie w logu i jest ignorowane. Patrz *Uwierzytelnianie*. |
+| `APP_ACCOUNT_URL` | puste | Opcjonalna zewnętrzna strona konta (zmiana hasła itp.), pokazywana w Ustawieniach jako link „Konto i hasło”. Format i walidacja jak w `APP_LOGIN_URL`. |
 
 Klucze VAPID (`VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`) są opcjonalne; bez nich serwer generuje parę
 raz i trzyma ją w bazie — patrz *Gdzie mieszka klucz prywatny*.
@@ -344,6 +345,10 @@ realnie chroni przed zgadywaniem.
 tam — przy każdej odpowiedzi 401 i po wylogowaniu (przy 401 niewysłane lokalne zmiany zostają).
 Adres musi wskazywać poza apkę, inaczej powstanie pętla. `APP_PASSWORD` dalej jest wymagane:
 zewnętrzna warstwa loguje się do apki zwykłym `/api/login`.
+
+`APP_ACCOUNT_URL` też domyślnie jest puste. Gdy jest ustawione (format jak w `APP_LOGIN_URL`),
+serwer dokłada `accountUrl` do odpowiedzi `/api/sync`, a apka pokazuje w Ustawieniach, obok
+*Wyloguj*, link „Konto i hasło”. Bez zmiennej pola nie ma i nic się nie zmienia.
 
 ### Powiadomienia push
 

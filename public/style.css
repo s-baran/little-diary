@@ -164,6 +164,19 @@ main {
 
 .kid-btn .brand b { font-weight: 600; letter-spacing: .04em; color: var(--text); }
 
+/* „(ustaw imię)” przy osobie bez imienia: klikalne (to część przycisku
+   osoby), ale wyraźnie drugorzędne — małe, zwykłe litery, bez wersalików. */
+.kid-btn .brand-setname {
+  margin-left: 2px;
+  font-size: 12px;
+  font-weight: 400;
+  letter-spacing: 0;
+  text-transform: none;
+  color: var(--muted);
+  text-decoration: underline dotted;
+  text-underline-offset: 3px;
+}
+
 /* Dwie strzałki (góra/dół) zbudowane z trójkątów, bez fontu ikon. */
 .kid-arrows {
   display: flex;
@@ -1315,6 +1328,8 @@ body.sleeping .toggle { background: var(--awake-fill); }
    stonowana barwa `--muted` zamiast domyślnego niebieskiego linku. */
 .src-link { margin: 4px 0 0; }
 .src-link a { color: var(--muted); }
+/* Link do zewnętrznego panelu konta (APP_ACCOUNT_URL) wygląda jak przycisk. */
+.account-link { margin-top: 18px; font-weight: 600; text-align: center; text-decoration: none; color: var(--text); border-style: solid; }
 #clockWhen { margin: 10px 0 0; font-size: 14px; text-align: center; }
 .err { min-height: 18px; margin: 8px 0 0; font-size: 13px; color: var(--danger); }
 

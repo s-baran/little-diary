@@ -29,16 +29,22 @@ if (!PASSWORD || !SECRET) {
 /* Opcjonalny adres zewnetrznego logowania (panel kont, Authelia itp.). Gdy
    ustawiony, klient przy 401 i po wylogowaniu przechodzi tam zamiast
    pokazywac ekran hasla. Przyjmujemy tylko sciezke lokalna (`/...`, ale nie
-   `//...`) albo URL https - nic innego nie trafi do `location.href`. */
-function pickLoginUrl(raw) {
+   `//...`) albo URL https - nic innego nie trafi do `location.href`.
+   Ta sama walidacja dotyczy APP_ACCOUNT_URL (link "Konto i haslo"). */
+function pickExternalUrl(raw, name) {
   const v = (raw || '').trim();
   if (!v) return '';
   if (v.startsWith('/') && !v.startsWith('//') && !v.startsWith('/\\')) return v;
   if (/^https:\/\/[^\s]+$/i.test(v)) return v;
-  console.warn('little-diary: APP_LOGIN_URL ma zly format (dozwolone: /sciezka albo https://...) - ignoruje');
+  console.warn('little-diary: ' + name + ' ma zly format (dozwolone: /sciezka albo https://...) - ignoruje');
   return '';
 }
-const LOGIN_URL = pickLoginUrl(process.env.APP_LOGIN_URL);
+const LOGIN_URL = pickExternalUrl(process.env.APP_LOGIN_URL, 'APP_LOGIN_URL');
+/* Opcjonalny adres panelu konta (zmiana hasla itp.) poza apka. Klient
+   dostaje go w odpowiedzi /api/sync - tylko gdy jest ustawiony - i pokazuje
+   w Ustawieniach link "Konto i haslo". */
+const ACCOUNT_URL = pickExternalUrl(process.env.APP_ACCOUNT_URL, 'APP_ACCOUNT_URL');
+if (ACCOUNT_URL) console.log('little-diary: panel konta = ' + ACCOUNT_URL);
 if (LOGIN_URL) console.log('little-diary: logowanie zewnetrzne = ' + LOGIN_URL);
 
 fs.mkdirSync(DATA_DIR, { recursive: true });
@@ -1496,6 +1502,7 @@ const server = http.createServer(async (req, res) => {
         kids: selectKidsSince.all(kidsSince).map(toKidWire),
         medNotes: selectMedNotesSince.all(medNotesSince).map(toMedNoteWire),
         medReminders: selectMedRemindersSince.all(medRemindersSince).map(toMedReminderWire),
+        ...(ACCOUNT_URL ? { accountUrl: ACCOUNT_URL } : {}),
       });
     }
 

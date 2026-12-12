@@ -30,7 +30,7 @@
 
   <header class="topbar">
     <button id="kidBtn" class="kid-btn" type="button" aria-haspopup="dialog">
-      <span class="brand">Dzienniczek <b id="brandKid"></b></span>
+      <span class="brand">Dzienniczek <b id="brandKid"></b><span id="brandSetName" class="brand-setname hidden">(ustaw imię)</span></span>
       <span class="kid-arrows" aria-hidden="true"><i></i><i></i></span>
     </button>
     <span class="topbar-right">
@@ -284,6 +284,9 @@
       <button class="ghost" id="pushTest">Wyślij testowe powiadomienie</button>
     </div>
 
+    <!-- Tylko gdy serwer ma APP_ACCOUNT_URL (adres przychodzi w odpowiedzi sync). -->
+    <a class="ghost account-link hidden" id="accountLink" href="#">Konto i hasło</a>
+
     <!-- Nota prawna, nie funkcja apki: AGPL-3.0 §13 wymaga, żeby każdy, kto
          korzysta z programu przez sieć, mógł pobrać jego kod źródłowy. Ten
          odnośnik jest tym, co ten wymóg spełnia — nie usuwaj go. -->
@@ -325,6 +328,24 @@
     <div class="sheet-actions" id="kidMainActions">
       <button class="ghost" id="kidAdd">+ Dodaj osobę</button>
       <button class="primary" id="kidClose">Gotowe</button>
+    </div>
+  </div>
+</div>
+
+<!-- Jednorazowe powitanie: pierwsza osoba bez imienia i zero zapisów.
+     Imię idzie tą samą drogą co edycja w panelu „Osoby” (commitKid). -->
+<div id="welcomeSheet" class="sheet hidden">
+  <div class="sheet-box">
+    <h3>Dla kogo prowadzisz dzienniczek?</h3>
+    <label>Imię
+      <input type="text" id="welcomeName" placeholder="np. Paweł" maxlength="40"
+             autocomplete="off" enterkeyhint="done">
+    </label>
+    <p class="hint">Imię zmienisz później, dotykając nagłówka u góry.</p>
+    <p class="err" id="welcomeErr"></p>
+    <div class="sheet-actions">
+      <button class="ghost" id="welcomeSkip">Pomiń</button>
+      <button class="primary" id="welcomeSave">Zapisz</button>
     </div>
   </div>
 </div>

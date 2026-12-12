@@ -866,10 +866,14 @@ async function sync() {
     }
     if (Number.isFinite(data.medRemindersRev)) state.medRemindersRev = data.medRemindersRev;
 
+    setAccountUrl(data.accountUrl);
+
     lastError = null;
     setDot('ok');
     save();
     render();
+    // Dopiero po udanym syncu wiadomo, czy imie pierwszej osoby juz jest.
+    maybeWelcome();
     // Dopiero tu moze byc znana lista osob — przy swiezej instalacji
     // migracja starych ukryc czeka na pierwszy sync.
     if (migrateHiddenTabs()) applyTabVisibility();
@@ -3512,8 +3516,13 @@ function renderBrand() {
   const el = $('brandKid');
   el.textContent = label;
   el.classList.toggle('hidden', !label);
+  // Osoba bez imienia: zamiast pustego „Dzienniczek” podpowiedź, gdzie je
+  // ustawić. Dotknięcie idzie w ten sam przycisk, a `openKidSheet` sam
+  // otwiera formularz imienia, gdy wybrana osoba go nie ma.
+  const noName = !!kid && !kid.name;
+  $('brandSetName').classList.toggle('hidden', !noName);
   $('kidBtn').setAttribute('aria-label',
-    label ? 'Osoba: ' + label + ' — zmień' : 'Wybierz osobę');
+    label ? 'Osoba: ' + label + ' — zmień' : noName ? 'Ustaw imię osoby' : 'Wybierz osobę');
 }
 
 // Czy użytkownik tknął pole dopełniacza — jeśli nie, podpowiedź
@@ -3645,6 +3654,66 @@ function stepKid(dir) {
   // Bez dymka — imię nowej osoby i tak wjeżdża do nagłówka, więc
   // powiadomienie tylko powtarzałoby to, co widać, i zasłaniało ekran.
   return true;
+}
+
+// ---------- powitanie ----------
+
+/* Jednorazowy panel przy pierwszym uruchomieniu: pierwsza (jedyna) osoba
+   nie ma imienia i nie ma jeszcze zadnych zapisow.
+
+   Sprawdzamy to WYLACZNIE po udanym syncu, nigdy na samych lokalnych
+   danych: swiezy telefon drugiego rodzica ma pusty cache i do pierwszej
+   odpowiedzi serwera nie wie, ze imie juz istnieje. Kiedy sync pokaze imie
+   albo jakiekolwiek zapisy, znacznik `welcomeDone` (ustawienie urzadzenia,
+   `little-diary.ui`) zapada na stale i panel juz nie wroci. */
+function hasAnyRecords() {
+  return Object.keys(state.events).length > 0 ||
+    Object.keys(state.meds).length > 0 ||
+    Object.keys(state.symptoms).length > 0;
+}
+
+function markWelcomeDone() {
+  if (ui.welcomeDone) return;
+  ui.welcomeDone = true;
+  saveUi();
+}
+
+function maybeWelcome() {
+  if (ui.welcomeDone) return;
+  const kids = allKids();
+  if (kids.length !== 1 || kids[0].name || hasAnyRecords()) {
+    // Imie doszlo z drugiego telefonu, gdy powitanie juz stoi — zdejmujemy je.
+    if (sheetStack.includes('welcomeSheet')) closeSheet('welcomeSheet');
+    markWelcomeDone();
+    return;
+  }
+  // Nie wchodzimy na inny otwarty panel; sprobujemy przy nastepnym syncu.
+  if (sheetStack.length) return;
+  $('welcomeName').value = '';
+  $('welcomeErr').textContent = '';
+  openSheet('welcomeSheet');
+  $('welcomeName').focus();
+}
+
+function saveWelcome() {
+  const name = $('welcomeName').value.trim();
+  if (!name) {
+    $('welcomeErr').textContent = 'Podaj imię albo wybierz „Pomiń”.';
+    return;
+  }
+  const kid = allKids()[0];
+  markWelcomeDone();
+  closeSheet('welcomeSheet');
+  // Ta sama droga co zapis w panelu „Osoby”: commitKid -> kolejka -> sync.
+  if (kid) commitKid({ ...kid, name, gen: genitive(name) });
+  render();
+  showToast('Zapisano imię');
+}
+
+function skipWelcome() {
+  markWelcomeDone();
+  closeSheet('welcomeSheet');
+  render();
 }
 
 // ---------- klawiatura na telefonie ----------
@@ -4077,7 +4146,9 @@ const TAB_LABELS = {
    przegladarka uniewaznia wtedy subskrypcje, a cisza wyglada tak samo jak
    „nie bylo o czym przypominac”. Znacznik pozwala odrozniac „dzialalo
    i przestalo” (ostrzegamy) od „nigdy tu tego nie chcialem” (milczymy). */
-const defaultUi = () => ({ hiddenTabsByChild: {}, hiddenTabsToMigrate: null, hiddenMedsByChild: {}, child: null, hideMeds: false, pushWasOn: false });
+/* `welcomeDone`: powitanie (imie pierwszej osoby) zostalo juz zalatwione
+   albo pominiete na TYM urzadzeniu — patrz `maybeWelcome`. */
+const defaultUi = () => ({ hiddenTabsByChild: {}, hiddenTabsToMigrate: null, hiddenMedsByChild: {}, child: null, hideMeds: false, pushWasOn: false, welcomeDone: false });
 
 let ui = defaultUi();
 
@@ -4102,6 +4173,7 @@ function loadUi() {
       ui.hideMeds = parsed.hideMeds === true;
       // Czy to urządzenie kiedyś miało działającą subskrypcję push.
       ui.pushWasOn = parsed.pushWasOn === true;
+      ui.welcomeDone = parsed.welcomeDone === true;
       const byChild = parsed.hiddenTabsByChild;
       if (byChild && typeof byChild === 'object' && !Array.isArray(byChild)) {
         for (const [id, list] of Object.entries(byChild)) {
@@ -4280,6 +4352,19 @@ function toggleTab(view, visible) {
   ui.hiddenTabsByChild[curChildId()] = next;
   saveUi();
   applyTabVisibility();
+}
+
+/* Link „Konto i hasło” w Ustawieniach. Adres przychodzi z serwera w odpowiedzi
+   sync tylko wtedy, gdy ustawiono APP_ACCOUNT_URL; brak pola chowa link.
+   Serwer juz go sprawdzil, ale do `href` i tak puszczamy tylko `/sciezke`
+   albo `https://`. */
+function setAccountUrl(url) {
+  const ok = typeof url === 'string' &&
+    ((url.startsWith('/') && !url.startsWith('//') && !url.startsWith('/\\')) ||
+     /^https:\/\/\S+$/i.test(url));
+  const a = $('accountLink');
+  if (ok) a.setAttribute('href', url); else a.setAttribute('href', '#');
+  a.classList.toggle('hidden', !ok);
 }
 
 async function logout() {
@@ -4530,6 +4615,9 @@ $('medPushWarn').addEventListener('click', openMenu);
 $('menuClose').addEventListener('click', closeMenu);
 $('menuSheet').addEventListener('click', (ev) => { if (ev.target.id === 'menuSheet') closeMenu(); });
 $('logoutBtn').addEventListener('click', logout);
+$('welcomeSave').addEventListener('click', saveWelcome);
+$('welcomeSkip').addEventListener('click', skipWelcome);
+$('welcomeName').addEventListener('keydown', (ev) => { if (ev.key === 'Enter') saveWelcome(); });
 
 /* ------------------------------------------------------------------
    Panele modalne: wyjścia wspólne dla wszystkich.
@@ -4553,6 +4641,7 @@ const SHEET_CLOSE = {
   sickSheet: closeSickSheet,
   kidSheet: closeKidSheet,
   menuSheet: closeMenu,
+  welcomeSheet: skipWelcome,
 };
 
 // Escape zdejmuje panel z wierzchu, a nie wszystkie naraz.

@@ -120,6 +120,7 @@ All of it lives in `.env` (copy `.env.example`). `.env` is not in the repository
 | `APP_URL` | repository address | Address of this instance. Goes into the `sub` field of the VAPID header — see *Push notifications*. Must be a valid `https:` or `mailto:` URI, and deliberately not a parent's e-mail address. |
 | `APP_TZ` | `Europe/Warsaw` | IANA time zone in which dose-reminder times are interpreted. An unknown name logs a warning and falls back to `Europe/Warsaw`, so the schedule cannot drift silently. |
 | `APP_LOGIN_URL` | empty | Optional external login page (an account panel, Authelia…). Either a path starting with `/` or an `https:` URL; anything else logs a warning and is ignored. See *Authentication*. |
+| `APP_ACCOUNT_URL` | empty | Optional external account page (password change etc.), shown as an "Account and password" link in Settings. Same format and validation as `APP_LOGIN_URL`. |
 
 VAPID keys (`VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`) are optional; if absent, the server generates
 a pair once and keeps it in the database — see *Where the private key lives*.
@@ -360,6 +361,10 @@ is what actually protects against guessing.
 password screen — whenever the server answers 401 and after logging out (local unsynced changes
 are kept on a 401). It must point outside the app, otherwise it loops. `APP_PASSWORD` is still
 required: the external layer logs in to the app through the ordinary `/api/login`.
+
+`APP_ACCOUNT_URL` is empty by default too. When set (same format as `APP_LOGIN_URL`), the server
+adds `accountUrl` to the `/api/sync` response and the app shows an "Account and password" link in
+Settings, next to *Log out*. Without the variable the field is absent and nothing changes.
 
 ### Push notifications
 

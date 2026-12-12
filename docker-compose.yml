@@ -25,6 +25,8 @@ services:
       APP_URL: ${APP_URL:-}
       # Opcjonalne zewnetrzne logowanie - gdy puste, zwykly ekran hasla.
       APP_LOGIN_URL: ${APP_LOGIN_URL:-}
+      # Opcjonalny link "Konto i haslo" w Ustawieniach - gdy puste, brak linku.
+      APP_ACCOUNT_URL: ${APP_ACCOUNT_URL:-}
     volumes:
       - ./data:/data
     # Port publikowany na hoscie, zeby apka dzialala zaraz po `up`.
