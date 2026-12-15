@@ -112,7 +112,7 @@ function render(size, scale) {
   return out;
 }
 
-const dir = path.join(__dirname, '..', 'public');
+const dir = path.join(__dirname, '..', 'web');
 /* Nazwy plików są WERSJONOWANE. Obrazki idą z siedmiodniowym cache,
    więc podmiana ikony pod tą samą nazwą nie dotarłaby na telefony przez
    tydzień. Zmiana nazwy to jedyny pewny sposób, żeby weszła od razu —

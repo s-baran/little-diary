@@ -4,14 +4,14 @@ Architektura, model danych i decyzje projektowe są w README.md. Czytaj tylko se
 
 ## Mapa kodu
 
-- `server.js`: cały backend (Node 24, `node:sqlite`, zero zależności npm). Schemat tabel jest na górze pliku, endpointy w `http.createServer` na dole.
-- `public/app.js`: cały frontend (czysty JS, bez build stepu). Sekcje są oznaczone komentarzami `// ---------- nazwa ----------`, szukaj ich grepem zamiast czytać cały plik.
-- `public/index.html`, `public/style.css`: widoki (`#view-*`) i panele (`.sheet`).
-- `public/sw.js`: tylko cache powłoki apki, `/api/*` nigdy nie jest cache'owane.
+- `server/server.js`: cały backend (Node 24, `node:sqlite`, zero zależności npm). Schemat tabel jest na górze pliku, endpointy w `http.createServer` na dole.
+- `web/app.js`: cały frontend (czysty JS, bez build stepu). Sekcje są oznaczone komentarzami `// ---------- nazwa ----------`, szukaj ich grepem zamiast czytać cały plik.
+- `web/index.html`, `web/style.css`: widoki (`#view-*`) i panele (`.sheet`).
+- `web/sw.js`: tylko cache powłoki apki, `/api/*` nigdy nie jest cache'owane.
 
 ## Zasady pracy
 
-- Rozmawiamy po polsku. Komentarze w kodzie piszemy po polsku, a w `server.js` bez polskich znaków. Commity po polsku, bez polskich znaków.
+- Rozmawiamy po polsku. Komentarze w kodzie piszemy po polsku, a w `server/server.js` bez polskich znaków. Commity po polsku, bez polskich znaków.
 - Po zmianie: uruchom lokalnie, przetestuj i zrób commit. **Na produkcję wdrażaj dopiero po akceptacji użytkownika.** Pushuj na GitHub tylko na prośbę.
 - Apka tylko zapisuje fakty: żadnych podpowiedzi dawek ani ostrzeżeń medycznych (patrz README).
 - Zmiany schematu tylko addytywne (`CREATE TABLE IF NOT EXISTS`, nowe kolumny z wartością domyślną). Na telefonach są stare dane w `localStorage`, a na serwerze żywa baza.
@@ -27,7 +27,7 @@ Architektura, model danych i decyzje projektowe są w README.md. Czytaj tylko se
 Lokalny Node jest za stary na `node:sqlite`, więc apkę uruchamiamy w Dockerze. Dane trzymaj poza repo, np. w katalogu tymczasowym sesji:
 
 ```bash
-docker build -t little-diary:local . && docker run -d --name little-diary-local -p 8080:8080 -e APP_PASSWORD=test -e APP_SECRET=abc -v "<katalog-tymczasowy>:/data" little-diary:local
+docker build -f server/Dockerfile -t little-diary:local . && docker run -d --name little-diary-local -p 8080:8080 -e APP_PASSWORD=test -e APP_SECRET=abc -v "<katalog-tymczasowy>:/data" little-diary:local
 ```
 
 - **Zawsze port 8080 i kontener `little-diary-local`.** Nie zakładaj nowych portów ani równoległych instancji — pracujemy nad jedną rzeczą naraz i równoległe kontenery robią tylko bałagan. Jeśli `little-diary-local` już chodzi, zatrzymaj go (`docker rm -f little-diary-local`) i postaw na nowo.
@@ -48,4 +48,4 @@ Na serwerze nie ma gita: pliki są kopiowane przez `scp` do katalogu z README. H
    `docker exec little-diary node -e "...new DatabaseSync('/data/<plik-bazy>').exec(\"VACUUM INTO '/data/kopia-przed-<opis>-<RRRRMMDD-GGMMSS>.db'\")"`
    Zostawiamy **3 najnowsze kopie**, starsze kasuj bez pytania:
    `cd data && ls -t kopia-przed-*.db | tail -n +4 | xargs -r rm -v`
-3. Skopiuj zmienione pliki i uruchom `docker compose up -d --build`. Potem sprawdź `docker logs`, status `healthy` i czy publiczny adres instancji serwuje nowy kod.
+3. Skopiuj zmienione pliki (lokalnie `server/server.js` i `web/*`; istniejące serwery mają stary układ `server.js` i `public/`, szczegóły w `CLAUDE.local.md`) i uruchom `docker compose up -d --build`. Potem sprawdź `docker logs`, status `healthy` i czy publiczny adres instancji serwuje nowy kod.

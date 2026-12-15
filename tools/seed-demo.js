@@ -31,7 +31,7 @@ const path = require('node:path');
 const { DatabaseSync } = require('node:sqlite');
 
 const DATA_DIR = process.env.DATA_DIR || '/data';
-/* Ten sam wybor pliku, co w `server.js`: nowa nazwa, a gdy jej nie ma,
+/* Ten sam wybor pliku, co w `server/server.js`: nowa nazwa, a gdy jej nie ma,
    a stary `sen.db` lezy w katalogu danych — siadamy na starym pliku.
    Inaczej demo zasialoby pusta baze obok prawdziwej. */
 const DB_PATH = (() => {
@@ -80,7 +80,7 @@ const uid = (prefix) => 'demo-' + prefix + '-' + String(++seq).padStart(3, '0');
 
 // ---------- schemat ----------
 
-/* Lustro DDL z `server.js` — wyłącznie `CREATE TABLE IF NOT EXISTS`,
+/* Lustro DDL z `server/server.js` — wyłącznie `CREATE TABLE IF NOT EXISTS`,
    bez żadnej zmiany schematu. Skrypt musi działać też na katalogu, w
    którym serwer jeszcze nigdy nie wystartował. */
 fs.mkdirSync(DATA_DIR, { recursive: true });
@@ -360,7 +360,7 @@ dodajObjaw(at(2, 20, 30), 'cough', {}, KUBA);
 
 /* To, co raz wpisano w „Inne…”, wraca jako chip pod polem — więc demo
    musi mieć te nazwy także tutaj, nie tylko w historii. Klucz to nazwa
-   po trim + lowercase, dokładnie jak w `server.js`. */
+   po trim + lowercase, dokładnie jak w `server/server.js`. */
 const insSugg = db.prepare(`
   INSERT INTO suggestions (child, field, key, name, uses, last_used, deleted)
   VALUES (?, ?, ?, ?, ?, ?, 0)
@@ -377,7 +377,7 @@ insSugg.run(KUBA, 'med', suggKey('Witamina D3'), 'Witamina D3', 3, at(0, 9, 30))
 // ---------- notatka i przypomnienie ----------
 
 /* Notatka należy do pary (osoba, lek), a jej `id` jest WYLICZANE z tej
-   pary — tak samo jak w `server.js`. Treść to zapis zalecenia lekarza,
+   pary — tak samo jak w `server/server.js`. Treść to zapis zalecenia lekarza,
    a nie podpowiedź apki. */
 const noteId = (child, key) => child + '|' + key;
 

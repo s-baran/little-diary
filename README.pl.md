@@ -92,7 +92,7 @@ docker run --rm -v "$PWD/tools:/app/tools" -v "$PWD/data:/data" \
 ### Bez compose
 
 ```bash
-docker run --rm -p 8080:8080 -e APP_PASSWORD=test -e APP_SECRET=abc $(docker build -q .)
+docker run --rm -p 8080:8080 -e APP_PASSWORD=test -e APP_SECRET=abc $(docker build -q -f server/Dockerfile .)
 ```
 
 ### Regeneracja ikon
@@ -133,9 +133,9 @@ przeglądarka (PWA)  ──HTTPS──>  nginx  ──>  kontener little-diary  
    + service worker                         (bez zależności npm)
 ```
 
-- **Backend**: jeden plik `server.js`. Zero zależności z npm — SQLite pochodzi z modułu
+- **Backend**: jeden plik `server/server.js`. Zero zależności z npm — SQLite pochodzi z modułu
   `node:sqlite` wbudowanego w Node 24.
-- **Frontend**: czysty JS, bez frameworka i bez build stepu. `public/` jest serwowane jak leży.
+- **Frontend**: czysty JS, bez frameworka i bez build stepu. `web/` jest serwowane jak leży.
 - **Ikony**: generowane skryptem `tools/gen-icons.js` (własny writer PNG na `zlib`), żeby nie
   trzymać binariów bez źródła.
 
@@ -375,7 +375,7 @@ wolumenie `data/`, poza repozytorium. Para musi przeżyć restart kontenera, bo 
 subskrypcję z kluczem publicznym z chwili zapisu: inny klucz po restarcie = wszystkie telefony
 przestają odbierać. Zapis w bazie wybrano zamiast wymuszania `.env`, bo na serwerze nie ma gita ani
 wygodnej edycji konfiguracji, a ręczne wklejenie kluczy przy pierwszym wdrożeniu to dokładnie ten
-krok, o którym się zapomina. Klucz prywatny nie wychodzi żadnym endpointem i nie ma go w `public/`;
+krok, o którym się zapomina. Klucz prywatny nie wychodzi żadnym endpointem i nie ma go w `web/`;
 klucz **publiczny** klient pobiera z `GET /api/push/key` — na sztywno zaszyty być nie może, bo
 produkcja ma inny niż środowisko lokalne.
 

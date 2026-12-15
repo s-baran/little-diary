@@ -5,9 +5,12 @@ FROM node:24-alpine
 # a całą arytmetykę dat robi przeglądarka w strefie telefonu.
 RUN apk add --no-cache tzdata
 
+# Budowany z kontekstem calego repo: `docker build -f server/Dockerfile .`
+# Uklad w kontenerze jest taki sam jak przed podzialem repo na web/ i server/
+# (/app/server.js, /app/public/), wiec istniejace instalacje dzialaja bez zmian.
 WORKDIR /app
-COPY server.js ./
-COPY public ./public
+COPY server/server.js ./
+COPY web ./public
 
 RUN mkdir -p /data && chown -R node:node /data /app
 USER node

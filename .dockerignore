@@ -1,0 +1,27 @@
+# Obraz potrzebuje tylko server/server.js, server/Dockerfile i web/.
+# Wszystko inne trzymamy poza kontekstem budowania: mniejszy kontekst,
+# zero sekretow i danych w obrazie.
+.git
+.gitignore
+.gitattributes
+.github
+.claude
+.env
+.env.*
+!.env.example
+data
+*.db
+*.db-shm
+*.db-wal
+docs
+tests
+tools
+node_modules
+CLAUDE*.md
+README*
+LICENSE
+docker-compose*.yml
+server-go
+Thumbs.db
+desktop.ini
+.DS_Store

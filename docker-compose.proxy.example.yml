@@ -16,7 +16,9 @@
 
 services:
   little-diary:
-    build: .
+    build:
+      context: .
+      dockerfile: server/Dockerfile
     image: little-diary:latest
     container_name: little-diary
     restart: unless-stopped
