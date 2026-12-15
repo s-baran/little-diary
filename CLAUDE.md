@@ -17,6 +17,11 @@ Architektura, model danych i decyzje projektowe są w README.md. Czytaj tylko se
 - Zmiany schematu tylko addytywne (`CREATE TABLE IF NOT EXISTS`, nowe kolumny z wartością domyślną). Na telefonach są stare dane w `localStorage`, a na serwerze żywa baza.
 - Apka obsługuje kilkoro dzieci: `events`, `meds`, `symptoms` i `suggestions` mają klucz `child` (pierwsza osoba to `main`), lista osób siedzi w tabeli `children`. Nowe rodzaje zapisów też mają go dostać. Wybrana osoba to ustawienie urządzenia (`little-diary.ui`), nie synchronizujemy jej.
 
+## Wersje i zgodność wstecz
+
+- Wydania oznaczamy tagami `vX.Y.Z` (semver): poprawka → `Z`, nowa funkcja → `Y`. Tag robimy tylko na prośbę użytkownika i pushujemy jawnie po nazwie (`git push origin refs/tags/vX.Y.Z`), nigdy `--tags`.
+- Z otagowanych wersji korzystają inne instalacje, więc nie psuj tego, na czym mogą polegać: zmiennych środowiskowych (`APP_PASSWORD`, `APP_SECRET`, `APP_URL`, `APP_TZ`, `APP_LOGIN_URL`, `APP_ACCOUNT_URL`), kształtu `/api/*` (w tym `loginUrl` w odpowiedzi 401 i `accountUrl` w sync), ścieżki danych `/data` i działania na systemie plików tylko do odczytu (zapis wyłącznie w `/data` i `/tmp`). Nowe zmienne mają być opcjonalne, a bez nich apka działa jak dotąd.
+
 ## Uruchomienie lokalne
 
 Lokalny Node jest za stary na `node:sqlite`, więc apkę uruchamiamy w Dockerze. Dane trzymaj poza repo, np. w katalogu tymczasowym sesji:
