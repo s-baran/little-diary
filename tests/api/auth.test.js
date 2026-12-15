@@ -245,11 +245,22 @@ describe('limit prób logowania za proxy (APP_TRUST_PROXY=1)', () => {
     assert.equal((await tryLogin(PASSWORD, '203.0.113.11')).status, 200);
   });
 
-  test('liczy się pierwszy adres z X-Forwarded-For', async () => {
+  // nginx z `$proxy_add_x_forwarded_for` dokleja prawdziwy adres na KONIEC
+  // listy, a poczatek podaje klient - podrobiony poczatek nie moze obejsc limitu.
+  test('liczy się ostatni adres z X-Forwarded-For (początek podaje klient)', async () => {
     const ip = '203.0.113.13';
-    for (let i = 0; i < 10; i++) assert.equal((await tryLogin('zle', ip + ', 10.0.0.' + (i + 1))).status, 401);
-    assert.equal((await tryLogin(PASSWORD, ip + ', 10.0.0.99')).status, 429);
+    for (let i = 0; i < 10; i++) assert.equal((await tryLogin('zle', '10.0.0.' + (i + 1) + ', ' + ip)).status, 401);
+    assert.equal((await tryLogin(PASSWORD, '10.0.0.99, ' + ip)).status, 429);
     assert.equal((await tryLogin(PASSWORD, ip)).status, 429);
+  });
+
+  test('X-Real-IP ma pierwszeństwo przed X-Forwarded-For', async () => {
+    const ip = '203.0.113.16';
+    const both = (password, i) => req(srv, '/api/login', {
+      body: { password }, headers: { 'X-Real-IP': ip, 'X-Forwarded-For': '10.1.0.' + (i + 1) },
+    });
+    for (let i = 0; i < 10; i++) assert.equal((await both('zle', i)).status, 401);
+    assert.equal((await both(PASSWORD, 50)).status, 429);
   });
 
   test('X-Real-IP, gdy brak X-Forwarded-For', async () => {

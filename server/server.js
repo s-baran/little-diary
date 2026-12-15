@@ -407,19 +407,22 @@ const attempts = new Map();
 /* Adres klienta do limitu prob. Naglowkom `X-Forwarded-For` / `X-Real-IP`
    ufamy TYLKO przy APP_TRUST_PROXY=1, czyli gdy do kontenera puka wylacznie
    reverse proxy, ktore te naglowki ustawia. Bez proxy kazdy moglby wpisac
-   tam co chce i obejsc limit, wiec domyslnie liczy sie adres z gniazda. */
+   tam co chce i obejsc limit, wiec domyslnie liczy sie adres z gniazda.
+   Za proxy najpierw X-Real-IP (proxy go nadpisuje), potem OSTATNI adres
+   z X-Forwarded-For: przy `$proxy_add_x_forwarded_for` w nginx poczatek listy
+   podaje klient i moze go podrobic, a ostatni dopisuje samo proxy. */
 const TRUST_PROXY = /^(1|true|yes|on)$/i.test((process.env.APP_TRUST_PROXY || '').trim());
 console.log('little-diary: adres klienta z ' + (TRUST_PROXY ? 'naglowkow proxy (APP_TRUST_PROXY=1)' : 'gniazda (APP_TRUST_PROXY wylaczone)'));
 
 function clientIp(req) {
   if (TRUST_PROXY) {
-    const fwd = req.headers['x-forwarded-for'];
-    if (typeof fwd === 'string' && fwd.trim()) {
-      const first = fwd.split(',')[0].trim();
-      if (first) return first;
-    }
     const real = req.headers['x-real-ip'];
     if (typeof real === 'string' && real.trim()) return real.trim();
+    const fwd = req.headers['x-forwarded-for'];
+    if (typeof fwd === 'string' && fwd.trim()) {
+      const last = fwd.split(',').map((s) => s.trim()).filter(Boolean).pop();
+      if (last) return last;
+    }
   }
   return req.socket.remoteAddress || 'unknown';
 }

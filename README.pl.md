@@ -114,7 +114,7 @@ Cała siedzi w `.env` (kopia `.env.example`). `.env` nie trafia do repozytorium.
 | `APP_TZ` | `Europe/Warsaw` | Strefa czasowa (IANA), w której liczone są godziny przypomnień o dawce. Nieznana nazwa daje ostrzeżenie w logu i odwrót do `Europe/Warsaw`, żeby harmonogram nie rozjechał się po cichu. |
 | `APP_LOGIN_URL` | puste | Opcjonalna zewnętrzna strona logowania (panel kont, Authelia…). Ścieżka zaczynająca się od `/` albo URL `https:`; cokolwiek innego daje ostrzeżenie w logu i jest ignorowane. Patrz *Uwierzytelnianie*. |
 | `APP_ACCOUNT_URL` | puste | Opcjonalna zewnętrzna strona konta (zmiana hasła itp.), pokazywana w Ustawieniach jako link „Konto i hasło”. Format i walidacja jak w `APP_LOGIN_URL`. |
-| `APP_TRUST_PROXY` | wyłączone | `1` = adres klienta do limitu prób logowania z `X-Forwarded-For` (pierwszy adres) albo `X-Real-IP`. Włącz **tylko za reverse proxy**, które samo ustawia te nagłówki; bez proxy każdy może je podrobić i obejść limit, więc domyślnie liczy się adres połączenia. Patrz *Uwierzytelnianie*. |
+| `APP_TRUST_PROXY` | wyłączone | `1` = adres klienta do limitu prób logowania z `X-Real-IP`, a bez niego z ostatniego adresu `X-Forwarded-For` (dopisanego przez proxy). Włącz **tylko za reverse proxy**, które samo ustawia te nagłówki; bez proxy każdy może je podrobić i obejść limit, więc domyślnie liczy się adres połączenia. Patrz *Uwierzytelnianie*. |
 | `WEB_DIR` | `public/` obok `server.js` | Katalog z plikami frontendu. W kontenerze niepotrzebny (obraz trzyma je w `/app/public`); przydaje się przy uruchamianiu `server/server.js` prosto z repozytorium, np. testy API ustawiają go na `web/`. |
 
 Klucze VAPID (`VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`) są opcjonalne; bez nich serwer generuje parę
@@ -344,8 +344,9 @@ Endpoint logowania ma limit 10 nieudanych prób na IP w 10 minut — to on, a ni
 realnie chroni przed zgadywaniem. Domyślnie IP to adres połączenia, a `X-Forwarded-For` /
 `X-Real-IP` są ignorowane, bo bez proxy klient może tam wpisać cokolwiek. Za reverse proxy każde
 żądanie przychodzi od proxy, więc wszyscy dzieliliby jeden limit: tam ustaw `APP_TRUST_PROXY=1`,
-a proxy niech **nadpisuje** nagłówek prawdziwym adresem klienta (nginx:
-`proxy_set_header X-Forwarded-For $remote_addr;`), zamiast doklejać do wartości od klienta.
+a apka weźmie `X-Real-IP` (nginx: `proxy_set_header X-Real-IP $remote_addr;`), a bez niego
+**ostatni** adres z `X-Forwarded-For` — ten dopisany przez proxy. Początek tej listy podaje klient,
+więc jest pomijany.
 
 Wylogowanie unieważnia token na serwerze, a nie tylko w przeglądarce: `/api/logout` zapisuje
 SHA-256 niesionego tokenu (`ld_auth` albo stare `sen_auth`) w tabeli `revoked_tokens` razem

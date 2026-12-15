@@ -121,7 +121,7 @@ All of it lives in `.env` (copy `.env.example`). `.env` is not in the repository
 | `APP_TZ` | `Europe/Warsaw` | IANA time zone in which dose-reminder times are interpreted. An unknown name logs a warning and falls back to `Europe/Warsaw`, so the schedule cannot drift silently. |
 | `APP_LOGIN_URL` | empty | Optional external login page (an account panel, Authelia…). Either a path starting with `/` or an `https:` URL; anything else logs a warning and is ignored. See *Authentication*. |
 | `APP_ACCOUNT_URL` | empty | Optional external account page (password change etc.), shown as an "Account and password" link in Settings. Same format and validation as `APP_LOGIN_URL`. |
-| `APP_TRUST_PROXY` | off | `1` = take the client address for the login rate limit from `X-Forwarded-For` (first address) or `X-Real-IP`. Turn it on **only behind a reverse proxy** that sets these headers itself; without a proxy anyone could fake them and bypass the limit, so by default the address of the connection is used. See *Authentication*. |
+| `APP_TRUST_PROXY` | off | `1` = take the client address for the login rate limit from `X-Real-IP` or, without it, the last address of `X-Forwarded-For` (the one added by the proxy). Turn it on **only behind a reverse proxy** that sets these headers itself; without a proxy anyone could fake them and bypass the limit, so by default the address of the connection is used. See *Authentication*. |
 | `WEB_DIR` | `public/` next to `server.js` | Directory with the frontend files. Not needed in the container (the image puts them in `/app/public`); useful when running `server/server.js` straight from the repository, e.g. the API tests set it to `web/`. |
 
 VAPID keys (`VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`) are optional; if absent, the server generates
@@ -360,9 +360,10 @@ The login endpoint allows 10 failed attempts per IP per 10 minutes — that, and
 is what actually protects against guessing. By default the IP is the address of the connection and
 `X-Forwarded-For` / `X-Real-IP` are ignored, because without a proxy a client could put anything
 there. Behind a reverse proxy every request comes from the proxy, so all users would share one
-limit: set `APP_TRUST_PROXY=1` there, and make the proxy **overwrite** the header with the real
-client address (nginx: `proxy_set_header X-Forwarded-For $remote_addr;`), not append to a value the
-client sent.
+limit: set `APP_TRUST_PROXY=1` there. The app then takes `X-Real-IP` (nginx:
+`proxy_set_header X-Real-IP $remote_addr;`) and, without it, the **last** address of
+`X-Forwarded-For` — the one the proxy appended; the start of that list comes from the client and is
+ignored.
 
 Logging out revokes the token on the server, not just in the browser: `/api/logout` stores the
 SHA-256 of the token carried by the request (`ld_auth` or the old `sen_auth`) in the
