@@ -121,6 +121,7 @@ All of it lives in `.env` (copy `.env.example`). `.env` is not in the repository
 | `APP_TZ` | `Europe/Warsaw` | IANA time zone in which dose-reminder times are interpreted. An unknown name logs a warning and falls back to `Europe/Warsaw`, so the schedule cannot drift silently. |
 | `APP_LOGIN_URL` | empty | Optional external login page (an account panel, Authelia…). Either a path starting with `/` or an `https:` URL; anything else logs a warning and is ignored. See *Authentication*. |
 | `APP_ACCOUNT_URL` | empty | Optional external account page (password change etc.), shown as an "Account and password" link in Settings. Same format and validation as `APP_LOGIN_URL`. |
+| `WEB_DIR` | `public/` next to `server.js` | Directory with the frontend files. Not needed in the container (the image puts them in `/app/public`); useful when running `server/server.js` straight from the repository, e.g. the API tests set it to `web/`. |
 
 VAPID keys (`VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`) are optional; if absent, the server generates
 a pair once and keeps it in the database — see *Where the private key lives*.

@@ -35,6 +35,16 @@ docker build -f server/Dockerfile -t little-diary:local . && docker run -d --nam
 - `curl` z Git Bash psuje polskie znaki w `-d`. Teksty z polskimi znakami testuj przez przeglądarkę albo `fetch` w konsoli strony.
 - Gesty dotykowe testuj w przeglądarce z widokiem mobile, wysyłając syntetyczne `TouchEvent`.
 
+## Testy API
+
+`tests/api/` to testy zgodności API (umowa frontend–backend, później też dla `server-go/`). Harness sam uruchamia backend na wolnym porcie z katalogiem tymczasowym, bez kontenera `little-diary-local`. Po zmianie w `/api/*` uruchom je w Node 24:
+
+```bash
+MSYS_NO_PATHCONV=1 docker run --rm -v "$(pwd -W):/w" -w /w node:24-alpine node --test "tests/api/*.test.js"
+```
+
+Inny backend: `LD_SERVER_CMD=...`, prawdziwa baza: `LD_TEST_DB=...` (szczegóły w `tests/api/README.md`).
+
 ## Wdrożenie (tylko po akceptacji)
 
 Na serwerze nie ma gita: pliki są kopiowane przez `scp` do katalogu z README. Host SSH ma alias w lokalnym `~/.ssh/config`.

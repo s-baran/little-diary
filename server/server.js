@@ -19,7 +19,10 @@ const PORT = Number(process.env.PORT || 8080);
 const DATA_DIR = process.env.DATA_DIR || '/data';
 const PASSWORD = process.env.APP_PASSWORD || '';
 const SECRET = process.env.APP_SECRET || '';
-const PUBLIC_DIR = path.join(__dirname, 'public');
+/* Katalog frontendu. W kontenerze lezy obok server.js (`/app/public`), wiec
+   domyslna wartosc sie nie zmienia. WEB_DIR przydaje sie poza kontenerem,
+   np. testom API uruchamianym prosto z repo, gdzie frontend jest w `web/`. */
+const PUBLIC_DIR = path.resolve((process.env.WEB_DIR || '').trim() || path.join(__dirname, 'public'));
 
 if (!PASSWORD || !SECRET) {
   console.error('APP_PASSWORD / APP_SECRET nie sa ustawione - odmawiam startu.');
