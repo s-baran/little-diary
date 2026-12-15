@@ -123,9 +123,8 @@ func readBody(w http.ResponseWriter, r *http.Request, limit int64) ([]byte, erro
 /*
 readJSON: cialo + JSON.parse. Zwraca ok=false, gdy odpowiedz juz poszla
 
-	(413 albo 400 "bad json"). Wartosc `null` traktujemy jak zly JSON: w Node
-	`body.pole` na null rzuca wyjatek poza try i wywraca proces - tu konczy
-	sie to zwyklym 400.
+	(413 albo 400 "bad json"). Cialo musi byc obiektem JSON: `null`, tablica,
+	liczba czy napis to zly JSON (400), tak samo jak w Node (readJsonObject).
 */
 func readJSON(w http.ResponseWriter, r *http.Request, limit int64) (any, bool) {
 	data, err := readBody(w, r, limit)
@@ -136,7 +135,7 @@ func readJSON(w http.ResponseWriter, r *http.Request, limit int64) (any, bool) {
 	if err == nil {
 		v, err = parseJSON(data)
 	}
-	if err != nil || v == nil {
+	if _, isObj := v.(map[string]any); err != nil || !isObj {
 		jsonError(w, http.StatusBadRequest, "bad json")
 		return nil, false
 	}

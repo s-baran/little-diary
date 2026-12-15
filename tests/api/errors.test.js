@@ -131,3 +131,41 @@ test('odpowiedzi API mają Content-Type JSON i nie zdradzają klucza prywatnego'
   assert.equal(mediaType(s), 'application/json');
   assert.doesNotMatch(s.text, /private|BEGIN/i);
 });
+
+// Te zadania wywracaly kiedys caly proces Node (wyjatek poza try).
+// Logowanie i sciezka z NUL nie wymagaja sesji - kazdy moglby polozyc instancje.
+// Cialo zadania do /api/* musi byc obiektem JSON.
+test('ciało null to 400, także bez logowania', async () => {
+  const r = await req(srv, '/api/login', { method: 'POST', body: 'null', headers: { 'Content-Type': 'application/json' } });
+  assert.equal(r.status, 400);
+  assert.equal(typeof r.json.error, 'string');
+  await alive();
+  for (const p of JSON_POSTS) {
+    for (const body of ['null', '[]', '5', '"x"']) {
+      const r2 = await req(srv, p, { token, method: 'POST', body, headers: { 'Content-Type': 'application/json' } });
+      assert.equal(r2.status, 400, p + ' ' + body);
+      assert.equal(typeof r2.json.error, 'string', p + ' ' + body);
+    }
+  }
+  await alive();
+});
+
+test('bajt NUL w ścieżce to 4xx, nie awaria', async () => {
+  for (const p of ['/%00', '/app.js%00', '/%00.html']) {
+    const r = await rawRequest(srv, { path: p });
+    assert.ok(r.status >= 400 && r.status < 500, p + ': status ' + r.status);
+  }
+  await alive();
+});
+
+test('child, który nie jest tekstem, to 400', async () => {
+  for (const child of [true, 12, ['ab'], { a: 1 }]) {
+    const r = await req(srv, '/api/suggestions', { token, method: 'POST', body: { child, ops: [] } });
+    assert.equal(r.status, 400, JSON.stringify(child));
+    const s = await req(srv, '/api/sync', { token, method: 'POST', body: {
+      changes: [{ id: newId(), type: 'sleep', start: Date.now() - 3600e3, end: Date.now(), child }],
+    } });
+    assert.equal(s.status, 400, 'sync ' + JSON.stringify(child));
+  }
+  await alive();
+});

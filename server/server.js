@@ -141,7 +141,10 @@ db.exec(`
 // zarazem wartosc domyslna dla wierszy sprzed tej zmiany.
 const DEFAULT_CHILD = 'main';
 const CHILD_RE = /^[a-z0-9_-]{1,32}$/;
-const readChild = (v) => (v == null || v === '' ? DEFAULT_CHILD : CHILD_RE.test(v) ? v : null);
+/* Tylko tekst: `CHILD_RE.test` zamienia argument na napis, wiec `true` czy
+   `["ab"]` przeszlyby test i trafily do bazy jako nie-tekst (500 albo "12.0"). */
+const readChild = (v) => (v == null || v === '' ? DEFAULT_CHILD
+  : typeof v === 'string' && CHILD_RE.test(v) ? v : null);
 
 // `gen` to dopelniacz imienia ("Pawla") - liczy go klient i pozwala
 // poprawic recznie, serwer tylko przechowuje tekst.
@@ -1400,6 +1403,8 @@ const LONG_CACHE = new Set(['.png', '.svg']);
 
 function serveStatic(req, res, urlPath) {
   const rel = urlPath === '/' ? 'index.html' : urlPath.replace(/^\/+/, '');
+  // Bajt NUL w sciezce: fs.stat rzuca synchronicznie (ERR_INVALID_ARG_VALUE).
+  if (rel.includes('\0')) return send(res, 404, 'not found');
   const full = path.resolve(PUBLIC_DIR, rel);
   if (full !== PUBLIC_DIR && !full.startsWith(PUBLIC_DIR + path.sep)) {
     return send(res, 403, 'forbidden');
@@ -1432,6 +1437,14 @@ function serveStatic(req, res, urlPath) {
   });
 }
 
+/* Cialo zadania jako obiekt JSON. `null`, liczba czy tablica to dla API zly
+   JSON (400): `body.pole` na `null` rzucaloby wyjatek i wywracalo proces. */
+async function readJsonObject(req, res, limit) {
+  const v = JSON.parse(await readBody(req, res, limit));
+  if (v === null || typeof v !== 'object' || Array.isArray(v)) throw new Error('bad json');
+  return v;
+}
+
 // ---------- server ----------
 
 const COOKIE_BASE = 'Path=/; HttpOnly; Secure; SameSite=Lax';
@@ -1443,7 +1456,17 @@ const COOKIE_NAME = 'ld_auth';
 const COOKIE_NAME_OLD = 'sen_auth';
 const authCookie = (jar) => jar[COOKIE_NAME] || jar[COOKIE_NAME_OLD];
 
-const server = http.createServer(async (req, res) => {
+/* Siatka bezpieczenstwa: wyjatek w obsludze jednego zadania nie moze wywrocic
+   calego procesu (w Node 24 nieobsluzone odrzucenie konczy proces). */
+const server = http.createServer((req, res) => {
+  handleRequest(req, res).catch((err) => {
+    console.error('blad obslugi ' + req.method + ' ' + String(req.url).slice(0, 200), err);
+    if (!res.headersSent) json(res, 500, { error: 'blad serwera' });
+    else res.destroy();
+  });
+});
+
+async function handleRequest(req, res) {
   setSecurityHeaders(res);
   let urlPath;
   try {
@@ -1464,7 +1487,7 @@ const server = http.createServer(async (req, res) => {
       return json(res, 429, { error: 'Za duzo prob. Sprobuj za 10 minut.' }, { 'Retry-After': '600' });
     }
     let body;
-    try { body = JSON.parse(await readBody(req, res)); }
+    try { body = await readJsonObject(req, res); }
     catch { return json(res, 400, { error: 'bad json' }); }
     if (!passwordMatches(body.password)) {
       noteFailure(ip);
@@ -1503,7 +1526,7 @@ const server = http.createServer(async (req, res) => {
 
     if (urlPath === '/api/sync' && req.method === 'POST') {
       let body;
-      try { body = JSON.parse(await readBody(req, res)); }
+      try { body = await readJsonObject(req, res); }
       catch { return json(res, 400, { error: 'bad json' }); }
 
       const since = Number.isFinite(body.since) ? body.since : 0;
@@ -1687,7 +1710,7 @@ const server = http.createServer(async (req, res) => {
 
     if (urlPath === '/api/suggestions' && req.method === 'POST') {
       let body;
-      try { body = JSON.parse(await readBody(req, res, 64 * 1024)); }
+      try { body = await readJsonObject(req, res, 64 * 1024); }
       catch { return json(res, 400, { error: 'bad json' }); }
       const child = readChild(body.child);
       if (!child) return json(res, 400, { error: 'zle dziecko' });
@@ -1736,7 +1759,7 @@ const server = http.createServer(async (req, res) => {
 
     if (urlPath === '/api/push/subscribe' && req.method === 'POST') {
       let body;
-      try { body = JSON.parse(await readBody(req, res, 16 * 1024)); }
+      try { body = await readJsonObject(req, res, 16 * 1024); }
       catch { return json(res, 400, { error: 'bad json' }); }
       const bad = validateSubscription(body);
       if (bad) return json(res, 400, { error: 'odrzucona subskrypcja: ' + bad });
@@ -1752,7 +1775,7 @@ const server = http.createServer(async (req, res) => {
 
     if (urlPath === '/api/push/unsubscribe' && req.method === 'POST') {
       let body;
-      try { body = JSON.parse(await readBody(req, res, 16 * 1024)); }
+      try { body = await readJsonObject(req, res, 16 * 1024); }
       catch { return json(res, 400, { error: 'bad json' }); }
       if (typeof body.endpoint !== 'string' || !body.endpoint) {
         return json(res, 400, { error: 'zly endpoint' });
@@ -1812,7 +1835,7 @@ const server = http.createServer(async (req, res) => {
 
   if (req.method !== 'GET' && req.method !== 'HEAD') return send(res, 405, 'method not allowed');
   return serveStatic(req, res, urlPath);
-});
+}
 
 server.listen(PORT, () => console.log('little-diary: nasluchuje na ' + PORT + ', dane w ' + DATA_DIR));
 
