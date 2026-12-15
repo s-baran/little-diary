@@ -33,7 +33,7 @@ czeka na `/api/health`, a po teście zabija proces i usuwa katalog.
 Backend dostaje od harnessu: `PORT`, `DATA_DIR`, `WEB_DIR=<repo>/web`,
 `APP_PASSWORD`, `APP_SECRET`, `NODE_EXTRA_CA_CERTS` i `SSL_CERT_FILE`
 (certyfikat fałszywej usługi push), plus zmienne zależne od testu
-(`APP_LOGIN_URL`, `APP_ACCOUNT_URL`, `APP_TZ`, `APP_URL`, `VAPID_*`).
+(`APP_LOGIN_URL`, `APP_ACCOUNT_URL`, `APP_TZ`, `APP_URL`, `APP_TRUST_PROXY`, `VAPID_*`).
 
 ### Backend w Go
 
@@ -63,13 +63,14 @@ produkcyjnego w ramach testów — plik dostarcza człowiek.
 | Plik | Zakres |
 |---|---|
 | `static.test.js` | `/api/health`, pliki z `web/`: typy MIME, treść, `Cache-Control`, `ETag`/304, `HEAD`, 404, 4xx dla POST, brak path traversal. |
-| `auth.test.js` | Logowanie, flagi ciasteczka `ld_auth`, format tokenu (`wygaśnięcie.HMAC-SHA256(APP_SECRET)`), stare `sen_auth`, odrzucanie złych/wygasłych tokenów, wylogowanie (kasuje oba ciasteczka), trwałość po restarcie i unieważnienie zmianą `APP_SECRET`, limit 10 prób na IP (`X-Forwarded-For`), odmowa startu bez `APP_PASSWORD`/`APP_SECRET`. |
+| `auth.test.js` | Logowanie, flagi ciasteczka `ld_auth`, format tokenu (`wygaśnięcie.HMAC-SHA256(APP_SECRET)`), stare `sen_auth`, odrzucanie złych/wygasłych tokenów, wylogowanie (kasuje oba ciasteczka i unieważnia token na serwerze: 401 dla tego tokenu, także po restarcie, inne sesje działają), trwałość po restarcie i unieważnienie zmianą `APP_SECRET`, limit 10 prób na adres: domyślnie z połączenia (różne `X-Forwarded-For` nie obchodzą limitu), z `APP_TRUST_PROXY=1` z `X-Forwarded-For` (pierwszy adres) albo `X-Real-IP`; odmowa startu bez `APP_PASSWORD`/`APP_SECRET`. |
 | `external-urls.test.js` | `loginUrl` w 401 i w wylogowaniu przy `APP_LOGIN_URL`, `accountUrl` w sync przy `APP_ACCOUNT_URL`, odrzucanie `//…`, `/\…`, `javascript:`, `http:`, ścieżek względnych. |
 | `sync.test.js` | Kształt odpowiedzi, osoba `main` na świeżej bazie, `events`, `meds`, `symptoms`, `kids`, `medNotes` (id liczone przez serwer), `medReminders` (normalizacja godzin, limit 8, `enabled`, pusta lista = usunięte), kursory `*Since`, konflikt (ostatni zapis wygrywa), klucz `child`, nagrobki `deleted`, walidacja i atomowość paczki, limit 500 zmian, trwałość po restarcie. |
 | `suggestions.test.js` | `GET`/`POST /api/suggestions`: kształt, kolejność, scalanie wielkości liter, usuwanie, osobne listy osób, walidacja. |
 | `push.test.js` | `/api/push/key` (65-bajtowy P-256, trwały po restarcie, pierwszeństwo `VAPID_*` ze zmiennych), zapis/usuwanie subskrypcji, push testowy do fałszywej usługi: `Authorization: vapid t=…, k=…` z weryfikacją podpisu JWT (`aud`, `exp`, `sub` = `APP_URL`), `TTL`, puste ciało; 410 kasuje subskrypcję, 500 nie; walidacja subskrypcji; neutralna treść z `/api/push/pending`. |
 | `reminders.test.js` | Harmonogram: przypomnienie na bieżącą minutę dzwoni po restarcie, wyłączone i ustawione w innej strefie nie dzwonią, `/api/push/pending` zwraca treść tylko znanemu urządzeniu, brak podwójnego dzwonka po restarcie. Trzy warianty strefy: domyślna `Europe/Warsaw`, `APP_TZ=Asia/Kolkata`, nieznana `APP_TZ` (odwrót do domyślnej). |
-| `errors.test.js` | Zły JSON (400 + `error`), inny `Content-Type` (bez 5xx), brak ciała, za duże ciało (odrzucone, nic nie zapisane, serwer żyje), nieznana ścieżka `/api/…` (401 bez sesji, 404 JSON z sesją), zepsute kodowanie procentowe, brak klucza prywatnego w odpowiedziach. |
+| `errors.test.js` | Zły JSON (400 + `error`), inny `Content-Type` (bez 5xx), brak ciała, za duże ciało (> 256 KB, też chunked i na `/api/login` bez sesji: 413 z JSON `{error}` i `Connection: close` zamiast zerwanego połączenia, nic nie zapisane, serwer żyje; ciało tuż pod limitem przechodzi), nieznana ścieżka `/api/…` (401 bez sesji, 404 JSON z sesją), zepsute kodowanie procentowe, brak klucza prywatnego w odpowiedziach. |
+| `headers.test.js` | `X-Content-Type-Options: nosniff`, `Referrer-Policy: same-origin`, `X-Frame-Options: DENY` na `/`, plikach statycznych, 304/404, `/api/*` (z sesją, bez, błędy, 413); CSP na plikach frontendu: `default-src 'self'`, `object-src`/`base-uri`/`frame-ancestors 'none'`, `form-action 'self'`, bez `unsafe-eval` i bez `unsafe-inline` w skryptach (dyrektywy, nie dokładny tekst nagłówka). |
 | `realdb.test.js` | Kopia prawdziwej bazy (patrz wyżej). |
 
 Fałszywa usługa push działa po **https** na `127.0.0.1`, bo backend przyjmuje
@@ -82,8 +83,6 @@ testowe (samopodpisane, ważne 100 lat) i niczego nie chronią.
   inne; sprawdzamy statusy, typy i wartości, na których polega `web/app.js`.
 - **Akceptacji innego `Content-Type` niż JSON** — Node go ignoruje, Go może
   odrzucać 4xx; klient zawsze wysyła `application/json`.
-- **Statusu przy za dużym ciele** — Node zrywa połączenie, Go może dać 413;
-  oba są w porządku.
 - **Okna nadrabiania (10 min) i okna `pending` (5 min), sprzątania starych
   znaczników, zmiany czasu w marcu/październiku** — wymagałyby przestawiania
   zegara albo haków testowych w serwerze, których celowo nie ma.
@@ -93,5 +92,7 @@ testowe (samopodpisane, ważne 100 lat) i niczego nie chronią.
 - **Prawdziwego szyfrowania push i usług FCM/Mozilla** — push jest bez treści,
   a testy nie wychodzą do sieci.
 - **Wygasania limitu prób po 10 minutach** — zbyt długie czekanie.
-- **Nagłówków bezpieczeństwa (CSP, `X-Content-Type-Options` itp.)** — backend
-  w Node ich dziś nie ustawia, więc nie ma czego utrwalać.
+- **Mniejszych limitów ciała na pojedynczych endpointach** (np. push) — to
+  szczegół backendu; umowa to 413 powyżej 256 KB.
+- **Sprzątania wygasłych wpisów `revoked_tokens`** — wymagałoby przestawiania
+  zegara.

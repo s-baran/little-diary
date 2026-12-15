@@ -329,7 +329,8 @@ function makeToken() {
   return payload + '.' + sign(payload);
 }
 
-function tokenValid(token) {
+// Podpis i termin, bez sprawdzania listy uniewaznionych.
+function tokenSigned(token) {
   if (typeof token !== 'string') return false;
   const dot = token.lastIndexOf('.');
   if (dot < 1) return false;
@@ -339,6 +340,46 @@ function tokenValid(token) {
   if (!crypto.timingSafeEqual(mac, expected)) return false;
   return Number(token.slice(0, dot)) > Date.now();
 }
+
+/* Wylogowanie uniewaznia token po stronie serwera. Format tokenu i ciasteczek
+   sie NIE zmienia (zalogowane telefony zostaja zalogowane) - dochodzi tylko
+   lista uniewaznionych tokenow. Trzymamy sha256 (hex) calej wartosci
+   ciasteczka, a nie sam token, i moment, w ktorym token i tak by wygasl -
+   po nim wiersz jest zbedny i znika przy sprzataniu. */
+db.exec(`
+  CREATE TABLE IF NOT EXISTS revoked_tokens (
+    hash    TEXT PRIMARY KEY,
+    expires INTEGER NOT NULL
+  );
+`);
+const tokenHash = (token) => crypto.createHash('sha256').update(token).digest('hex');
+const isRevoked = db.prepare('SELECT 1 FROM revoked_tokens WHERE hash = ?');
+const insertRevoked = db.prepare('INSERT OR REPLACE INTO revoked_tokens (hash, expires) VALUES (?, ?)');
+const deleteExpiredRevoked = db.prepare('DELETE FROM revoked_tokens WHERE expires < ?');
+
+function tokenValid(token) {
+  if (!tokenSigned(token)) return false;
+  return !isRevoked.get(tokenHash(token));
+}
+
+function revokeToken(token) {
+  if (!tokenSigned(token)) return false;
+  let expires = Number(token.slice(0, token.lastIndexOf('.')));
+  if (!Number.isFinite(expires)) expires = Date.now() + TOKEN_DAYS * 86400 * 1000;
+  insertRevoked.run(tokenHash(token), Math.floor(expires));
+  return true;
+}
+
+function pruneRevoked() {
+  try {
+    const r = deleteExpiredRevoked.run(Date.now());
+    if (r.changes) console.log('sesje: usunieto ' + r.changes + ' wygaslych wpisow z revoked_tokens');
+  } catch (err) {
+    console.warn('sesje: sprzatanie revoked_tokens nieudane: ' + err.message);
+  }
+}
+pruneRevoked();
+setInterval(pruneRevoked, 24 * 3600 * 1000).unref();
 
 function parseCookies(header) {
   const out = {};
@@ -363,10 +404,23 @@ const ATTEMPT_WINDOW = 10 * 60 * 1000;
 const ATTEMPT_MAX = 10;
 const attempts = new Map();
 
+/* Adres klienta do limitu prob. Naglowkom `X-Forwarded-For` / `X-Real-IP`
+   ufamy TYLKO przy APP_TRUST_PROXY=1, czyli gdy do kontenera puka wylacznie
+   reverse proxy, ktore te naglowki ustawia. Bez proxy kazdy moglby wpisac
+   tam co chce i obejsc limit, wiec domyslnie liczy sie adres z gniazda. */
+const TRUST_PROXY = /^(1|true|yes|on)$/i.test((process.env.APP_TRUST_PROXY || '').trim());
+console.log('little-diary: adres klienta z ' + (TRUST_PROXY ? 'naglowkow proxy (APP_TRUST_PROXY=1)' : 'gniazda (APP_TRUST_PROXY wylaczone)'));
+
 function clientIp(req) {
-  // Do kontenera puka wylacznie nasz nginx, wiec temu naglowkowi ufamy.
-  const fwd = req.headers['x-forwarded-for'];
-  if (typeof fwd === 'string' && fwd) return fwd.split(',')[0].trim();
+  if (TRUST_PROXY) {
+    const fwd = req.headers['x-forwarded-for'];
+    if (typeof fwd === 'string' && fwd.trim()) {
+      const first = fwd.split(',')[0].trim();
+      if (first) return first;
+    }
+    const real = req.headers['x-real-ip'];
+    if (typeof real === 'string' && real.trim()) return real.trim();
+  }
   return req.socket.remoteAddress || 'unknown';
 }
 
@@ -397,6 +451,8 @@ setInterval(() => {
 // ---------- helpers ----------
 
 function send(res, status, body, headers) {
+  // Odpowiedz mogla juz pojsc (np. 413 z readBody) - druga bylaby bledem.
+  if (res.headersSent || res.writableEnded) return;
   const data = Buffer.from(body);
   res.writeHead(status, Object.assign({ 'Content-Length': data.length }, headers || {}));
   res.end(data);
@@ -407,19 +463,111 @@ function json(res, status, obj, headers) {
     Object.assign({ 'Content-Type': 'application/json; charset=utf-8' }, headers || {}));
 }
 
-function readBody(req, limit) {
-  const max = limit || 256 * 1024;
+const BODY_MAX = 256 * 1024;
+// Ile jeszcze czytamy (i wyrzucamy) po przekroczeniu limitu, zeby klient
+// zdazyl dostac 413, zanim zamkniemy polaczenie.
+const BODY_DRAIN_MAX = 8 * 1024 * 1024;
+const BODY_DRAIN_MS = 10 * 1000;
+
+/* Za duze cialo: odpowiadamy 413 z `Connection: close`, a dopiero potem
+   zamykamy polaczenie. Samo `req.destroy()` dawalo klientowi ECONNRESET
+   bez zadnej odpowiedzi. Reszte ciala czytamy i wyrzucamy (do
+   BODY_DRAIN_MAX albo BODY_DRAIN_MS), bo zamkniecie gniazda z nieprzeczytanymi
+   danymi konczy sie RST, ktory potrafi zjesc odpowiedz po stronie klienta.
+   Obietnica rozwiazuje sie, gdy 413 juz poszlo. */
+function rejectTooLarge(req, res) {
+  return new Promise((resolve) => {
+    let drained = 0;
+    let done = false;
+    const finish = (destroy) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      json(res, 413, { error: 'payload too large' }, { 'Connection': 'close' });
+      if (destroy) res.once('finish', () => req.destroy());
+      resolve();
+    };
+    const timer = setTimeout(() => finish(true), BODY_DRAIN_MS);
+    timer.unref();
+    req.removeAllListeners('data');
+    req.on('data', (c) => {
+      drained += c.length;
+      if (drained > BODY_DRAIN_MAX) finish(true);
+    });
+    req.on('end', () => finish(false));
+    req.on('error', () => finish(true));
+    if (req.readableEnded) finish(false);
+    else req.resume();
+  });
+}
+
+const declaredLength = (req) => {
+  const n = Number(req.headers['content-length']);
+  return Number.isFinite(n) ? n : 0;
+};
+
+function readBody(req, res, limit) {
+  const max = limit || BODY_MAX;
+  const tooLarge = () => {
+    const err = new Error('payload too large');
+    err.status = 413;
+    return err;
+  };
   return new Promise((resolve, reject) => {
+    if (declaredLength(req) > max) {
+      rejectTooLarge(req, res).then(() => reject(tooLarge()));
+      return;
+    }
     let size = 0;
+    let over = false;
     const chunks = [];
     req.on('data', (c) => {
+      if (over) return;
       size += c.length;
-      if (size > max) { reject(new Error('payload too large')); req.destroy(); return; }
+      if (size > max) {
+        over = true;
+        chunks.length = 0;
+        rejectTooLarge(req, res).then(() => reject(tooLarge()));
+        return;
+      }
       chunks.push(c);
     });
-    req.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
-    req.on('error', reject);
+    req.on('end', () => { if (!over) resolve(Buffer.concat(chunks).toString('utf8')); });
+    req.on('error', (err) => { if (!over) reject(err); });
   });
+}
+
+// ---------- naglowki bezpieczenstwa ----------
+
+/* Frontend (web/) nie ma skryptow ani stylow inline, atrybutow `on*=` ani
+   `style=`, obrazkow `data:`/`blob:`, a `fetch` idzie tylko do wlasnego
+   originu - wiec CSP moze byc scisla, bez 'unsafe-inline' i 'unsafe-eval'.
+   Style ustawiane z JS przez `el.style.*` (CSSOM) CSP nie blokuje. Gdy
+   frontend dostanie cos inline, trzeba to przeniesc do pliku albo
+   swiadomie poluzowac te liste. */
+const CSP = [
+  "default-src 'self'",
+  "script-src 'self'",
+  "style-src 'self'",
+  "img-src 'self'",
+  "connect-src 'self'",
+  "manifest-src 'self'",
+  "worker-src 'self'",
+  "object-src 'none'",
+  "base-uri 'none'",
+  "form-action 'self'",
+  "frame-ancestors 'none'",
+].join('; ');
+
+const SECURITY_HEADERS = {
+  'X-Content-Type-Options': 'nosniff',
+  'Referrer-Policy': 'same-origin',
+  'X-Frame-Options': 'DENY',
+  'Content-Security-Policy': CSP,
+};
+
+function setSecurityHeaders(res) {
+  for (const [k, v] of Object.entries(SECURITY_HEADERS)) res.setHeader(k, v);
 }
 
 const TYPES = new Set(['night', 'nap']);
@@ -1293,12 +1441,17 @@ const COOKIE_NAME_OLD = 'sen_auth';
 const authCookie = (jar) => jar[COOKIE_NAME] || jar[COOKIE_NAME_OLD];
 
 const server = http.createServer(async (req, res) => {
+  setSecurityHeaders(res);
   let urlPath;
   try {
     urlPath = decodeURIComponent(new URL(req.url, 'http://x').pathname);
   } catch {
     return send(res, 400, 'bad request');
   }
+
+  /* Zapowiedziane za duze cialo odrzucamy od razu, na kazdej sciezce i przed
+     sprawdzeniem sesji. Cialo bez Content-Length (chunked) pilnuje readBody. */
+  if (declaredLength(req) > BODY_MAX) return rejectTooLarge(req, res);
 
   if (urlPath === '/api/health') return json(res, 200, { ok: true });
 
@@ -1308,7 +1461,7 @@ const server = http.createServer(async (req, res) => {
       return json(res, 429, { error: 'Za duzo prob. Sprobuj za 10 minut.' }, { 'Retry-After': '600' });
     }
     let body;
-    try { body = JSON.parse(await readBody(req)); }
+    try { body = JSON.parse(await readBody(req, res)); }
     catch { return json(res, 400, { error: 'bad json' }); }
     if (!passwordMatches(body.password)) {
       noteFailure(ip);
@@ -1320,7 +1473,18 @@ const server = http.createServer(async (req, res) => {
     });
   }
 
+  /* Wylogowanie uniewaznia niesiony token (nowe i stare ciasteczko) po
+     stronie serwera, a nie tylko kasuje ciasteczka w przegladarce - inaczej
+     skopiowany token dzialalby jeszcze do 400 dni. Niewazny albo brakujacy
+     token niczego nie wpisuje; odpowiedz jest ta sama. */
   if (urlPath === '/api/logout' && req.method === 'POST') {
+    const jar = parseCookies(req.headers.cookie);
+    let revoked = 0;
+    for (const name of [COOKIE_NAME, COOKIE_NAME_OLD]) {
+      try { if (revokeToken(jar[name])) revoked++; }
+      catch (err) { console.warn('sesje: nie udalo sie uniewaznic tokenu: ' + err.message); }
+    }
+    if (revoked) pruneRevoked();
     return json(res, 200, LOGIN_URL ? { ok: true, loginUrl: LOGIN_URL } : { ok: true }, {
       'Set-Cookie': [
         `${COOKIE_NAME}=; ${COOKIE_BASE}; Max-Age=0`,
@@ -1336,7 +1500,7 @@ const server = http.createServer(async (req, res) => {
 
     if (urlPath === '/api/sync' && req.method === 'POST') {
       let body;
-      try { body = JSON.parse(await readBody(req)); }
+      try { body = JSON.parse(await readBody(req, res)); }
       catch { return json(res, 400, { error: 'bad json' }); }
 
       const since = Number.isFinite(body.since) ? body.since : 0;
@@ -1520,7 +1684,7 @@ const server = http.createServer(async (req, res) => {
 
     if (urlPath === '/api/suggestions' && req.method === 'POST') {
       let body;
-      try { body = JSON.parse(await readBody(req, 64 * 1024)); }
+      try { body = JSON.parse(await readBody(req, res, 64 * 1024)); }
       catch { return json(res, 400, { error: 'bad json' }); }
       const child = readChild(body.child);
       if (!child) return json(res, 400, { error: 'zle dziecko' });
@@ -1569,7 +1733,7 @@ const server = http.createServer(async (req, res) => {
 
     if (urlPath === '/api/push/subscribe' && req.method === 'POST') {
       let body;
-      try { body = JSON.parse(await readBody(req, 16 * 1024)); }
+      try { body = JSON.parse(await readBody(req, res, 16 * 1024)); }
       catch { return json(res, 400, { error: 'bad json' }); }
       const bad = validateSubscription(body);
       if (bad) return json(res, 400, { error: 'odrzucona subskrypcja: ' + bad });
@@ -1585,7 +1749,7 @@ const server = http.createServer(async (req, res) => {
 
     if (urlPath === '/api/push/unsubscribe' && req.method === 'POST') {
       let body;
-      try { body = JSON.parse(await readBody(req, 16 * 1024)); }
+      try { body = JSON.parse(await readBody(req, res, 16 * 1024)); }
       catch { return json(res, 400, { error: 'bad json' }); }
       if (typeof body.endpoint !== 'string' || !body.endpoint) {
         return json(res, 400, { error: 'zly endpoint' });
@@ -1601,9 +1765,13 @@ const server = http.createServer(async (req, res) => {
     if (urlPath === '/api/push/test' && req.method === 'POST') {
       let only = null;
       try {
-        const body = JSON.parse(await readBody(req, 16 * 1024) || '{}');
+        const body = JSON.parse(await readBody(req, res, 16 * 1024) || '{}');
         if (typeof body.endpoint === 'string' && body.endpoint) only = body.endpoint;
-      } catch { /* brak ciala albo smieci — wysylamy do wszystkich */ }
+      } catch (err) {
+        // Za duze cialo dostalo juz 413 - nic nie wysylamy.
+        if (err && err.status === 413) return;
+        /* brak ciala albo smieci — wysylamy do wszystkich */
+      }
       const out = await pushToAll(only);
       return json(res, 200, out);
     }
@@ -1621,9 +1789,12 @@ const server = http.createServer(async (req, res) => {
     if (urlPath === '/api/push/pending' && req.method === 'POST') {
       let endpoint = '';
       try {
-        const body = JSON.parse(await readBody(req, 16 * 1024) || '{}');
+        const body = JSON.parse(await readBody(req, res, 16 * 1024) || '{}');
         if (typeof body.endpoint === 'string') endpoint = body.endpoint;
-      } catch { /* brak ciala - traktujemy jak nieznane urzadzenie */ }
+      } catch (err) {
+        if (err && err.status === 413) return;
+        /* brak ciala - traktujemy jak nieznane urzadzenie */
+      }
       const known = endpoint
         ? !!db.prepare('SELECT 1 FROM push_subs WHERE endpoint = ?').get(endpoint)
         : false;

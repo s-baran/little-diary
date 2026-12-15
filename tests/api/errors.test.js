@@ -51,22 +51,57 @@ test('brak ciała w POST /api/sync to 400', async () => {
   await alive();
 });
 
-// Za duże ciało: odrzucone (4xx albo zerwane połączenie), nic nie zapisane,
-// serwer żyje dalej.
-test('za duże ciało jest odrzucane', async () => {
+// Za duże ciało (limit 256 KB): 413 z JSON-em `{error}` i `Connection: close`,
+// a dopiero potem zamknięcie połączenia — klient ma dostać odpowiedź, a nie
+// zerwane połączenie. Nic nie zapisane, serwer żyje dalej.
+function bigRequest(p, body, extraHeaders = {}, chunked = false) {
+  const headers = { 'Content-Type': 'application/json', ...extraHeaders };
+  if (!chunked) headers['Content-Length'] = Buffer.byteLength(body);
+  return rawRequest(srv, { method: 'POST', path: p, headers, body });
+}
+
+function assert413(r, label) {
+  assert.ok(!r.error, label + ': zerwane polaczenie zamiast 413 (' + (r.error && r.error.code) + ')');
+  assert.equal(r.status, 413, label);
+  assert.match(r.headers['content-type'] || '', /^application\/json/, label);
+  assert.equal(typeof JSON.parse(r.text).error, 'string', label);
+  assert.equal((r.headers.connection || '').toLowerCase(), 'close', label);
+}
+
+test('za duże ciało to 413, nic nie zapisane', async () => {
   const id = newId();
   const pad = 'x'.repeat(1024 * 1024);
   const body = JSON.stringify({ changes: [{ id, start: Date.now() - 60000, type: 'nap' }], pad });
-  const r = await rawRequest(srv, {
-    method: 'POST',
-    path: '/api/sync',
-    headers: { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(body), Cookie: 'ld_auth=' + token },
-    body,
-  });
-  if (!r.error) assert.ok(r.status >= 400 && r.status < 500, 'status ' + r.status);
+  assert413(await bigRequest('/api/sync', body, { Cookie: 'ld_auth=' + token }), '/api/sync');
   await alive();
   const d = await req(srv, '/api/sync', { token, body: {} });
   assert.equal(d.json.events.find((e) => e.id === id), undefined, 'zapisano wpis z za duzego ciala');
+});
+
+test('413 także bez Content-Length (chunked)', async () => {
+  const id = newId();
+  const body = JSON.stringify({ changes: [{ id, start: Date.now() - 60000, type: 'nap' }], pad: 'x'.repeat(600 * 1024) });
+  assert413(await bigRequest('/api/sync', body, { Cookie: 'ld_auth=' + token }, true), '/api/sync chunked');
+  await alive();
+  const d = await req(srv, '/api/sync', { token, body: {} });
+  assert.equal(d.json.events.find((e) => e.id === id), undefined, 'zapisano wpis z za duzego ciala');
+});
+
+test('413 na logowaniu i bez sesji', async () => {
+  const body = JSON.stringify({ password: 'x'.repeat(300 * 1024) });
+  assert413(await bigRequest('/api/login', body), '/api/login');
+  assert413(await bigRequest('/api/login', body, {}, true), '/api/login chunked');
+  assert413(await bigRequest('/api/sync', JSON.stringify({ pad: 'x'.repeat(300 * 1024) })), '/api/sync bez sesji');
+  await alive();
+  // Po 413 zwykłe logowanie działa (za duże ciało nie liczy się jako zła próba hasła).
+  assert.equal((await login(srv)).length > 0, true);
+});
+
+test('ciało tuż pod limitem 256 KB jest przyjmowane', async () => {
+  const body = JSON.stringify({ pad: 'x'.repeat(250 * 1024) });
+  const r = await bigRequest('/api/sync', body, { Cookie: 'ld_auth=' + token });
+  assert.ok(!r.error, 'zerwane polaczenie');
+  assert.equal(r.status, 200);
 });
 
 // Nieznana ścieżka /api/...: bez sesji 401 (nic nie zdradzamy), z sesją 404 JSON.

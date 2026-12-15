@@ -143,11 +143,89 @@ describe('trwałość sesji po restarcie', () => {
   });
 });
 
-// Limit prób to realna ochrona krótkiego hasła: 10 nieudanych prób na IP
-// w 10 minut. Za reverse proxy IP klienta bierze się z X-Forwarded-For.
-describe('limit prób logowania', () => {
+// Wylogowanie unieważnia token po stronie serwera: skopiowany token nie
+// działa dalej przez 400 dni. Inne sesje (inne logowania) zostają, a lista
+// unieważnionych tokenów przeżywa restart. Format tokenu się nie zmienia.
+describe('unieważnienie tokenu przy wylogowaniu', () => {
   let srv;
   before(async () => { srv = await startServer(); });
+  after(async () => { await srv.cleanup(); });
+
+  test('wylogowany token daje 401, drugi token działa, także po restarcie', async () => {
+    const a = await login(srv);
+    const b = forgeToken(SECRET, Date.now() + 5 * DAY); // druga, niezależna sesja
+    assert.notEqual(a, b);
+    assert.equal((await req(srv, '/api/sync', { token: a, body: {} })).status, 200);
+
+    const out = await req(srv, '/api/logout', { method: 'POST', token: a });
+    assert.equal(out.status, 200);
+    assert.equal(out.json.ok, true);
+
+    for (const cookieName of ['ld_auth', 'sen_auth']) {
+      const r = await req(srv, '/api/sync', { token: a, cookieName, body: {} });
+      assert.equal(r.status, 401, 'uniewazniony token dziala (' + cookieName + ')');
+      assert.equal(typeof r.json.error, 'string');
+    }
+    assert.equal((await req(srv, '/api/push/key', { token: a })).status, 401);
+    assert.equal((await req(srv, '/api/sync', { token: b, body: {} })).status, 200, 'druga sesja wylogowana');
+
+    // Nowe logowanie po wylogowaniu daje działający token.
+    const c = await login(srv);
+    assert.equal((await req(srv, '/api/sync', { token: c, body: {} })).status, 200);
+
+    await srv.restart();
+    assert.equal((await req(srv, '/api/sync', { token: a, body: {} })).status, 401, 'uniewaznienie zniklo po restarcie');
+    assert.equal((await req(srv, '/api/sync', { token: b, body: {} })).status, 200);
+    assert.equal((await req(srv, '/api/sync', { token: c, body: {} })).status, 200);
+  });
+
+  test('wylogowanie starym ciasteczkiem sen_auth też unieważnia token', async () => {
+    const t = await login(srv);
+    const out = await req(srv, '/api/logout', { method: 'POST', token: t, cookieName: 'sen_auth' });
+    assert.equal(out.status, 200);
+    assert.equal((await req(srv, '/api/sync', { token: t, body: {} })).status, 401);
+  });
+
+  test('wylogowanie ze złym tokenem nie psuje niczego', async () => {
+    const good = await login(srv);
+    for (const token of ['smieci', forgeToken('inny-sekret', Date.now() + DAY), forgeToken(SECRET, Date.now() - 1000)]) {
+      const r = await req(srv, '/api/logout', { method: 'POST', token });
+      assert.equal(r.status, 200, token);
+    }
+    assert.equal((await req(srv, '/api/sync', { token: good, body: {} })).status, 200);
+  });
+});
+
+// Limit prób to realna ochrona krótkiego hasła: 10 nieudanych prób na adres
+// klienta w 10 minut. Domyślnie adres pochodzi z połączenia, a nagłówki
+// X-Forwarded-For / X-Real-IP są ignorowane — inaczej bez reverse proxy dałoby
+// się obejść limit. Za proxy (APP_TRUST_PROXY=1) adres bierze się z nagłówka.
+describe('limit prób logowania (domyślnie bez zaufania do nagłówków)', () => {
+  let srv;
+  before(async () => { srv = await startServer(); });
+  after(async () => { await srv.cleanup(); });
+
+  test('różne X-Forwarded-For nie obchodzą limitu', async () => {
+    for (let i = 0; i < 10; i++) {
+      const r = await req(srv, '/api/login', {
+        body: { password: 'zle' },
+        headers: { 'X-Forwarded-For': '198.51.100.' + (i + 1), 'X-Real-IP': '198.51.100.' + (i + 101) },
+      });
+      assert.equal(r.status, 401, 'proba ' + (i + 1));
+    }
+    const r = await req(srv, '/api/login', {
+      body: { password: PASSWORD }, headers: { 'X-Forwarded-For': '198.51.100.250' },
+    });
+    assert.equal(r.status, 429, 'naglowek obszedl limit');
+    assert.equal(setCookies(r).length, 0);
+    const plain = await req(srv, '/api/login', { body: { password: PASSWORD } });
+    assert.equal(plain.status, 429);
+  });
+});
+
+describe('limit prób logowania za proxy (APP_TRUST_PROXY=1)', () => {
+  let srv;
+  before(async () => { srv = await startServer({ env: { APP_TRUST_PROXY: '1' } }); });
   after(async () => { await srv.cleanup(); });
 
   const tryLogin = (password, ip) =>
@@ -163,8 +241,24 @@ describe('limit prób logowania', () => {
     assert.equal(setCookies(r).length, 0);
   });
 
-  test('inny klient (X-Forwarded-For) nie jest blokowany', async () => {
+  test('inny klient (X-Forwarded-For) ma osobny limit', async () => {
     assert.equal((await tryLogin(PASSWORD, '203.0.113.11')).status, 200);
+  });
+
+  test('liczy się pierwszy adres z X-Forwarded-For', async () => {
+    const ip = '203.0.113.13';
+    for (let i = 0; i < 10; i++) assert.equal((await tryLogin('zle', ip + ', 10.0.0.' + (i + 1))).status, 401);
+    assert.equal((await tryLogin(PASSWORD, ip + ', 10.0.0.99')).status, 429);
+    assert.equal((await tryLogin(PASSWORD, ip)).status, 429);
+  });
+
+  test('X-Real-IP, gdy brak X-Forwarded-For', async () => {
+    const realLogin = (password, ip) =>
+      req(srv, '/api/login', { body: { password }, headers: { 'X-Real-IP': ip } });
+    const ip = '203.0.113.14';
+    for (let i = 0; i < 10; i++) assert.equal((await realLogin('zle', ip)).status, 401);
+    assert.equal((await realLogin(PASSWORD, ip)).status, 429);
+    assert.equal((await realLogin(PASSWORD, '203.0.113.15')).status, 200);
   });
 
   test('udane logowanie zeruje licznik', async () => {

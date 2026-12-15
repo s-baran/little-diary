@@ -114,6 +114,7 @@ Cała siedzi w `.env` (kopia `.env.example`). `.env` nie trafia do repozytorium.
 | `APP_TZ` | `Europe/Warsaw` | Strefa czasowa (IANA), w której liczone są godziny przypomnień o dawce. Nieznana nazwa daje ostrzeżenie w logu i odwrót do `Europe/Warsaw`, żeby harmonogram nie rozjechał się po cichu. |
 | `APP_LOGIN_URL` | puste | Opcjonalna zewnętrzna strona logowania (panel kont, Authelia…). Ścieżka zaczynająca się od `/` albo URL `https:`; cokolwiek innego daje ostrzeżenie w logu i jest ignorowane. Patrz *Uwierzytelnianie*. |
 | `APP_ACCOUNT_URL` | puste | Opcjonalna zewnętrzna strona konta (zmiana hasła itp.), pokazywana w Ustawieniach jako link „Konto i hasło”. Format i walidacja jak w `APP_LOGIN_URL`. |
+| `APP_TRUST_PROXY` | wyłączone | `1` = adres klienta do limitu prób logowania z `X-Forwarded-For` (pierwszy adres) albo `X-Real-IP`. Włącz **tylko za reverse proxy**, które samo ustawia te nagłówki; bez proxy każdy może je podrobić i obejść limit, więc domyślnie liczy się adres połączenia. Patrz *Uwierzytelnianie*. |
 | `WEB_DIR` | `public/` obok `server.js` | Katalog z plikami frontendu. W kontenerze niepotrzebny (obraz trzyma je w `/app/public`); przydaje się przy uruchamianiu `server/server.js` prosto z repozytorium, np. testy API ustawiają go na `web/`. |
 
 Klucze VAPID (`VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`) są opcjonalne; bez nich serwer generuje parę
@@ -340,7 +341,17 @@ Jedno wspólne hasło z `.env`, wymieniane na podpisane HMAC-iem cookie ważne 4
 jest celowy: logowanie o 3 w nocy byłoby gorsze niż długo żyjący token na prywatnej apce.
 
 Endpoint logowania ma limit 10 nieudanych prób na IP w 10 minut — to on, a nie długość hasła,
-realnie chroni przed zgadywaniem.
+realnie chroni przed zgadywaniem. Domyślnie IP to adres połączenia, a `X-Forwarded-For` /
+`X-Real-IP` są ignorowane, bo bez proxy klient może tam wpisać cokolwiek. Za reverse proxy każde
+żądanie przychodzi od proxy, więc wszyscy dzieliliby jeden limit: tam ustaw `APP_TRUST_PROXY=1`,
+a proxy niech **nadpisuje** nagłówek prawdziwym adresem klienta (nginx:
+`proxy_set_header X-Forwarded-For $remote_addr;`), zamiast doklejać do wartości od klienta.
+
+Wylogowanie unieważnia token na serwerze, a nie tylko w przeglądarce: `/api/logout` zapisuje
+SHA-256 niesionego tokenu (`ld_auth` albo stare `sen_auth`) w tabeli `revoked_tokens` razem
+z chwilą, w której token i tak by wygasł, i od tej pory taki token jest odrzucany — także po
+restarcie. Inne urządzenia zostają zalogowane, a format tokenu i ciasteczka się nie zmienił.
+Wiersze po terminie znikają przy starcie, raz na dobę i przy wylogowaniu.
 
 `APP_LOGIN_URL` domyślnie jest puste. Gdy jest ustawione, apka zamiast ekranu hasła przekierowuje
 tam — przy każdej odpowiedzi 401 i po wylogowaniu (przy 401 niewysłane lokalne zmiany zostają).
@@ -513,6 +524,7 @@ location ^~ /dzienniczek/ {
     resolver 127.0.0.11 valid=10s ipv6=off;
     set $ld_upstream http://little-diary:8080;
     rewrite ^/dzienniczek/(.*)$ /$1 break;
+    proxy_set_header X-Forwarded-For $remote_addr;   # przy APP_TRUST_PROXY=1
     proxy_pass $ld_upstream;
 }
 ```
@@ -520,11 +532,24 @@ location ^~ /dzienniczek/ {
 Nazwa rozwiązywana w trakcie żądania, a nie przy starcie — padnięta apka daje 502 tylko na swojej
 ścieżce, zamiast kłaść cały serwer.
 
+**`APP_TRUST_PROXY=1` za proxy.** Bez tego limit prób logowania widzi tylko adres proxy, więc
+dziesięć złych haseł od kogokolwiek blokuje wszystkich na dziesięć minut. Wzór
+`docker-compose.proxy.example.yml` ją ustawia; samodzielny `docker-compose.yml` celowo nie.
+
 ### Cache
 
 Kod (HTML/JS/CSS) idzie z `Cache-Control: no-cache` i ETagiem — przeglądarka pyta o świeżość przy
 każdym wejściu, ale niezmieniony plik to puste 304. Długi cache dostają tylko ikony. Bez tego
 wdrożona poprawka potrafi nie dotrzeć na telefon nawet przez dobę.
+
+### Nagłówki bezpieczeństwa
+
+Każda odpowiedź ma `X-Content-Type-Options: nosniff`, `Referrer-Policy: same-origin`,
+`X-Frame-Options: DENY` i ścisłą Content Security Policy: `default-src 'self'`, bez
+`'unsafe-inline'` i `'unsafe-eval'`, `object-src 'none'`, `base-uri 'none'`, `form-action 'self'`,
+`frame-ancestors 'none'`. Frontend nie ma skryptów ani stylów inline, atrybutów `on*=` i rozmawia
+tylko z własnym originem — niech tak zostanie, inaczej politykę trzeba poluzować. Ciało większe niż
+256 KB dostaje `413` (JSON `{error}`), zanim połączenie zostanie zamknięte.
 
 ## Kopia zapasowa
 

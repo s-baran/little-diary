@@ -121,6 +121,7 @@ All of it lives in `.env` (copy `.env.example`). `.env` is not in the repository
 | `APP_TZ` | `Europe/Warsaw` | IANA time zone in which dose-reminder times are interpreted. An unknown name logs a warning and falls back to `Europe/Warsaw`, so the schedule cannot drift silently. |
 | `APP_LOGIN_URL` | empty | Optional external login page (an account panel, Authelia…). Either a path starting with `/` or an `https:` URL; anything else logs a warning and is ignored. See *Authentication*. |
 | `APP_ACCOUNT_URL` | empty | Optional external account page (password change etc.), shown as an "Account and password" link in Settings. Same format and validation as `APP_LOGIN_URL`. |
+| `APP_TRUST_PROXY` | off | `1` = take the client address for the login rate limit from `X-Forwarded-For` (first address) or `X-Real-IP`. Turn it on **only behind a reverse proxy** that sets these headers itself; without a proxy anyone could fake them and bypass the limit, so by default the address of the connection is used. See *Authentication*. |
 | `WEB_DIR` | `public/` next to `server.js` | Directory with the frontend files. Not needed in the container (the image puts them in `/app/public`); useful when running `server/server.js` straight from the repository, e.g. the API tests set it to `web/`. |
 
 VAPID keys (`VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`) are optional; if absent, the server generates
@@ -356,7 +357,19 @@ One shared password from `.env`, exchanged for an HMAC-signed cookie valid for 4
 expiry is deliberate: logging in at 3 a.m. would be worse than a long-lived token on a private app.
 
 The login endpoint allows 10 failed attempts per IP per 10 minutes — that, and not password length,
-is what actually protects against guessing.
+is what actually protects against guessing. By default the IP is the address of the connection and
+`X-Forwarded-For` / `X-Real-IP` are ignored, because without a proxy a client could put anything
+there. Behind a reverse proxy every request comes from the proxy, so all users would share one
+limit: set `APP_TRUST_PROXY=1` there, and make the proxy **overwrite** the header with the real
+client address (nginx: `proxy_set_header X-Forwarded-For $remote_addr;`), not append to a value the
+client sent.
+
+Logging out revokes the token on the server, not just in the browser: `/api/logout` stores the
+SHA-256 of the token carried by the request (`ld_auth` or the old `sen_auth`) in the
+`revoked_tokens` table together with the moment the token would have expired anyway, and such a
+token is rejected from then on — also after a restart. Other devices stay logged in, and the token
+and cookie format did not change. Rows past their expiry are removed at start-up, daily and on
+logout.
 
 `APP_LOGIN_URL` is empty by default. When set, the app redirects there instead of showing its
 password screen — whenever the server answers 401 and after logging out (local unsynced changes
@@ -536,6 +549,7 @@ location ^~ /dzienniczek/ {
     resolver 127.0.0.11 valid=10s ipv6=off;
     set $ld_upstream http://little-diary:8080;
     rewrite ^/dzienniczek/(.*)$ /$1 break;
+    proxy_set_header X-Forwarded-For $remote_addr;   # with APP_TRUST_PROXY=1
     proxy_pass $ld_upstream;
 }
 ```
@@ -543,11 +557,25 @@ location ^~ /dzienniczek/ {
 The name is resolved during the request rather than at start-up, so a dead app returns 502 on its
 own path instead of taking the whole server down.
 
+**`APP_TRUST_PROXY=1` behind the proxy.** Without it the login rate limit sees only the proxy's
+address, so ten wrong passwords from anyone lock everyone out for ten minutes. The template
+`docker-compose.proxy.example.yml` sets it; the standalone `docker-compose.yml` deliberately does
+not.
+
 ### Cache
 
 Code (HTML/JS/CSS) is served with `Cache-Control: no-cache` and an ETag — the browser asks about
 freshness on every visit, but an unchanged file is an empty 304. Only icons get a long cache.
 Without this, a deployed fix can fail to reach a phone for a day or more.
+
+### Security headers
+
+Every response carries `X-Content-Type-Options: nosniff`, `Referrer-Policy: same-origin`,
+`X-Frame-Options: DENY` and a strict Content Security Policy: `default-src 'self'`, no
+`'unsafe-inline'` and no `'unsafe-eval'`, `object-src 'none'`, `base-uri 'none'`,
+`form-action 'self'`, `frame-ancestors 'none'`. The frontend has no inline scripts, inline styles
+or `on*=` attributes, and only talks to its own origin; keep it that way, or the policy has to be
+relaxed. A body over 256 KB gets `413` (JSON `{error}`) before the connection is closed.
 
 ## Backup
 

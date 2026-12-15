@@ -33,6 +33,11 @@ services:
       APP_LOGIN_URL: ${APP_LOGIN_URL:-}
       # Opcjonalny link "Konto i haslo" w Ustawieniach - gdy puste, brak linku.
       APP_ACCOUNT_URL: ${APP_ACCOUNT_URL:-}
+      # Za proxy adres klienta do limitu prob logowania bierze sie z
+      # X-Forwarded-For / X-Real-IP. Proxy musi te naglowki NADPISYWAC
+      # (nginx: proxy_set_header X-Forwarded-For $remote_addr;). Bez tej
+      # zmiennej wszyscy dziela jeden limit, bo widac tylko adres proxy.
+      APP_TRUST_PROXY: "1"
     volumes:
       - ./data:/data
     # Bez mapowania portow na hosta - ruch wylacznie przez proxy.
