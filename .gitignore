@@ -15,3 +15,6 @@ data/
 Thumbs.db
 desktop.ini
 .DS_Store
+
+# Kopia web/ do wbudowania w backend Go (robi ja server-go/Dockerfile)
+server-go/web/

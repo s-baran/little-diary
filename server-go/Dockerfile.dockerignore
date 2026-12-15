@@ -1,0 +1,14 @@
+# Kontekst budowania obrazu Go (`docker build -f server-go/Dockerfile .`).
+# Ten plik zastepuje .dockerignore z korzenia: do obrazu trafia tylko kod Go
+# i frontend z web/. Zero sekretow, danych i baz w kontekscie.
+*
+!server-go
+!web
+server-go/web
+server-go/Dockerfile*
+**/*.db
+**/*.db-shm
+**/*.db-wal
+**/.DS_Store
+**/Thumbs.db
+**/desktop.ini
