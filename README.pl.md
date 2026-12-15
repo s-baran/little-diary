@@ -137,6 +137,7 @@ przeglądarka (PWA)  ──HTTPS──>  nginx  ──>  kontener little-diary  
 
 - **Backend**: jeden plik `server/server.js`. Zero zależności z npm — SQLite pochodzi z modułu
   `node:sqlite` wbudowanego w Node 24.
+- **Alternatywny backend**: `server-go/`, ta sama umowa w Go (patrz *Alternatywny backend w Go*).
 - **Frontend**: czysty JS, bez frameworka i bez build stepu. `web/` jest serwowane jak leży.
 - **Ikony**: generowane skryptem `tools/gen-icons.js` (własny writer PNG na `zlib`), żeby nie
   trzymać binariów bez źródła.
@@ -536,6 +537,31 @@ Nazwa rozwiązywana w trakcie żądania, a nie przy starcie — padnięta apka d
 **`APP_TRUST_PROXY=1` za proxy.** Bez tego limit prób logowania widzi tylko adres proxy, więc
 dziesięć złych haseł od kogokolwiek blokuje wszystkich na dziesięć minut. Wzór
 `docker-compose.proxy.example.yml` ją ustawia; samodzielny `docker-compose.yml` celowo nie.
+
+### Alternatywny backend w Go
+
+`server-go/` to drugi backend, wymienny 1:1 z `server/server.js`: ta sama baza SQLite (tabele,
+kolumny, plik `little-diary.db` albo stary `sen.db`), te same ciasteczka i tokeny, te same zmienne
+środowiskowe, ten sam `/api/*` i te same klucze VAPID z `push_keys`. Telefony zostają więc
+zalogowane i nie tracą subskrypcji powiadomień, gdy instalacja przechodzi z jednego backendu na
+drugi (w obie strony). Oba przechodzą te same testy API z `tests/api/`. Domyślny pozostaje backend
+w Node.
+
+Używa biblioteki standardowej Go i jednej zależności, `modernc.org/sqlite` (czyste Go, bez cgo).
+Obraz jest budowany `FROM scratch` (ok. 20 MB zamiast ok. 240 MB), działa jako UID 1000 jak użytkownik
+`node`, więc istniejący katalog `data/` działa bez zmian, i chodzi na systemie plików tylko do
+odczytu (zapis wyłącznie w `/data` i `/tmp`). Frontend jest wbudowany w plik binarny przy budowie
+obrazu; ustawiony `WEB_DIR` ma pierwszeństwo.
+
+```bash
+docker build -f server-go/Dockerfile -t little-diary:go .
+docker run --rm -p 8080:8080 -e APP_PASSWORD=test -e APP_SECRET=abc little-diary:go
+```
+
+W compose ustaw `dockerfile: server-go/Dockerfile`. W obrazie nie ma powłoki ani Node, więc
+healthcheck i kopia bazy są podkomendami binarki:
+`docker exec <kontener> /little-diary backup /data/kopia.db` (`VACUUM INTO`, bezpieczne przy
+działającej apce).
 
 ### Cache
 

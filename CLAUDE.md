@@ -5,6 +5,10 @@ Architektura, model danych i decyzje projektowe są w README.md. Czytaj tylko se
 ## Mapa kodu
 
 - `server/server.js`: cały backend (Node 24, `node:sqlite`, zero zależności npm). Schemat tabel jest na górze pliku, endpointy w `http.createServer` na dole.
+- `server-go/`: alternatywny backend w Go, wymienny 1:1 z `server/server.js` (ta sama baza, ciasteczka, `/api/*`, klucze VAPID). Biblioteka standardowa + jedyna zależność `modernc.org/sqlite`; każda inna wymaga zgody użytkownika. Każda zmiana umowy (`/api/*`, schemat, zmienne) idzie do **obu** backendów naraz, a testy z `tests/api/` muszą przejść na obu.
+  - `main.go`: konfiguracja ze zmiennych, start, podkomendy `health` i `backup`; `db.go`: wybór pliku bazy i schemat (tekst `CREATE` przepisany z `server.js` słowo w słowo); `http.go`: routing, limity ciała, 413, nagłówki i CSP; `auth.go`: tokeny, ciasteczka, `revoked_tokens`, limit prób; `sync.go`: walidacja i `/api/sync`; `suggestions.go`; `push.go`: VAPID i wysyłka; `pushcrypt.go`: szyfrowanie aes128gcm (gotowe, dziś nieużywane — push idzie bez treści jak w Node); `reminders.go`: harmonogram w `APP_TZ` i `/api/push/pending`; `static.go` + `embed_web.go` (tag `embedweb`): pliki z `WEB_DIR` albo wbudowane.
+  - `js.go`: semantyka JS z `server.js` (`.length` w UTF-16, `trim()`, prawdziwość, `Number()`, `Math.round`, `new URL().pathname`) — walidacja ma przyjmować i odrzucać dokładnie to samo co Node.
+  - `Dockerfile` (budowany z korzenia: `docker build -f server-go/Dockerfile .`, kontekst ogranicza `server-go/Dockerfile.dockerignore`): obraz `scratch`, UID 1000. Go nie jest zainstalowany lokalnie — budujemy i testujemy w obrazie `golang` (szczegóły w `tests/api/README.md`). Kod i komentarze bez polskich znaków, jak w `server.js`.
 - `web/app.js`: cały frontend (czysty JS, bez build stepu). Sekcje są oznaczone komentarzami `// ---------- nazwa ----------`, szukaj ich grepem zamiast czytać cały plik.
 - `web/index.html`, `web/style.css`: widoki (`#view-*`) i panele (`.sheet`).
 - `web/sw.js`: tylko cache powłoki apki, `/api/*` nigdy nie jest cache'owane.

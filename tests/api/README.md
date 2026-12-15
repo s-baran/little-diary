@@ -38,11 +38,23 @@ Backend dostaje od harnessu: `PORT`, `DATA_DIR`, `WEB_DIR=<repo>/web`,
 ### Backend w Go
 
 ```bash
-go build -o /tmp/ld ./server-go && LD_SERVER_CMD=/tmp/ld node --test "tests/api/*.test.js"
+(cd server-go && go build -o /tmp/ld .) && LD_SERVER_CMD=/tmp/ld node --test "tests/api/*.test.js"
 ```
 
-Backend w Go musi czytać `WEB_DIR` (albo mieć frontend wbudowany) i ufać
-certyfikatom z `SSL_CERT_FILE` (domyślne zachowanie `crypto/x509` na Linuksie).
+Bez lokalnego Go (Git Bash): binarka linux/amd64 z obrazu `golang` do katalogu
+tymczasowego, potem testy w `node:24-alpine` z tą binarką zamontowaną jako `/ld`:
+
+```bash
+B="<katalog-tymczasowy>"
+MSYS_NO_PATHCONV=1 docker run --rm -v "$(pwd -W)/server-go:/src" -v "$B:/out" -w /src \
+  -e CGO_ENABLED=0 golang:1.27-alpine sh -c 'go test ./... && go build -o /out/ld .'
+MSYS_NO_PATHCONV=1 docker run --rm -v "$(pwd -W):/w" -v "$B:/ld:ro" -w /w \
+  -e LD_SERVER_CMD=/ld/ld node:24-alpine node --test "tests/api/*.test.js"
+```
+
+Binarka zbudowana bez tagu `embedweb` nie ma wbudowanego frontendu i bierze
+go z `WEB_DIR` (harness go ustawia). Fałszywej usłudze push ufa przez
+`SSL_CERT_FILE` (domyślne zachowanie `crypto/x509` na Linuksie).
 
 ### Prawdziwa baza
 
